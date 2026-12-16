@@ -75,6 +75,10 @@ func (p *Parser) processCapture(capture sitter.QueryCapture, content []byte, ps 
 	captureName := p.query.CaptureNameForId(capture.Index)
 	nodeContent := capture.Node.Content(content)
 	switch captureName {
+	case "using_directive":
+		if using, ok := parseUsingDirective(capture.Node, content); ok {
+			ps.HandleUsing(using)
+		}
 	case "namespace":
 		ps.HandleNamespace(nodeContent)
 	case "struct_name":
@@ -103,5 +107,46 @@ func (p *Parser) processCapture(capture sitter.QueryCapture, content []byte, ps 
 		ps.HandleEnumMemberValue(nodeContent)
 	case "interface":
 		ps.HandleInterface(nodeContent)
+	default:
 	}
+}
+
+func parseUsingDirective(node *sitter.Node, content []byte) (ast.UsingInfo, bool) {
+	var alias, target string
+	for i := range int(node.ChildCount()) {
+		child := node.Child(i)
+		if !child.IsNamed() {
+			if child.Content(content) == "static" {
+				return ast.UsingInfo{}, false
+			}
+			continue
+		}
+		if node.FieldNameForChild(i) == "name" {
+			alias = child.Content(content)
+			continue
+		}
+		target = child.Content(content)
+	}
+	if target == "" {
+		return ast.UsingInfo{}, false
+	}
+	return ast.UsingInfo{
+		Alias:   alias,
+		Target:  target,
+		InScope: isUsingInNamespaceScope(node),
+	}, true
+}
+
+func isUsingInNamespaceScope(node *sitter.Node) bool {
+	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
+		if parent.Type() == "namespace_declaration" {
+			return true
+		}
+	}
+	for prev := node.PrevNamedSibling(); prev != nil; prev = prev.PrevNamedSibling() {
+		if prev.Type() == "file_scoped_namespace_declaration" {
+			return true
+		}
+	}
+	return false
 }

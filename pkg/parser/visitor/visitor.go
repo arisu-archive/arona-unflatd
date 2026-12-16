@@ -11,6 +11,11 @@ type Visitor interface {
 	VisitMethod(structName string, methodInfo *ast.MethodInfo)
 }
 
+// UsingVisitor is an optional Visitor extension for C# using directives.
+type UsingVisitor interface {
+	VisitUsing(using ast.UsingInfo)
+}
+
 // Element interface represents visitable elements.
 type Element interface {
 	Accept(v Visitor)

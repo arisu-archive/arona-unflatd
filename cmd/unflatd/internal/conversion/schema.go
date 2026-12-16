@@ -80,7 +80,12 @@ func (sc *SchemaConverter) createTable(structInfo *ast.StructInfo) fbs.Table {
 		// We need to filter out the fields that are not public and are overridden by properties
 		sc.logger.Debug("Field", "name", field.Name, "modifiers", field.Modifiers, "type", field.Type)
 		if !structInfo.HasMethod("Add"+field.Name) && !structInfo.IsVector(field.Name, field.Type) {
-			sc.logger.Debug("Field is not an add method", "name", field.Name, "modifiers", field.Modifiers, "type", field.Type)
+			sc.logger.Debug(
+				"Field is not an add method",
+				"name", field.Name,
+				"modifiers", field.Modifiers,
+				"type", field.Type,
+			)
 			continue
 		}
 		validFields = append(validFields, field)
@@ -97,31 +102,32 @@ func (sc *SchemaConverter) createTable(structInfo *ast.StructInfo) fbs.Table {
 }
 
 func (sc *SchemaConverter) createField(structInfo *ast.StructInfo, fieldName, fieldType string) *fbs.Field {
-	fieldNamespace := ExtractNamespace(fieldType)
 	if structInfo.IsVector(fieldName, fieldType) {
 		vectorFieldName := structInfo.ToVectorFieldName(fieldName)
 		vectorFieldType, err := structInfo.GetVectorFieldType(vectorFieldName)
 		if err != nil {
 			// Since this is called from within a loop, we'll log the error and continue
 			sc.logger.Error("failed to get vector field type", "error", err)
+			convertedType := ConvertFieldType(fieldType)
 			return &fbs.Field{
 				Name:      utils.ToSnakeCase(vectorFieldName),
-				Namespace: fieldNamespace,
-				Type:      ConvertFieldType(fieldType),
+				Namespace: ExtractNamespace(convertedType),
+				Type:      convertedType,
 			}
 		}
-		vectorFieldNamespace := ExtractNamespace(vectorFieldType)
+		convertedVectorType := ConvertFieldType(vectorFieldType)
 		return &fbs.Field{
 			Name:      utils.ToSnakeCase(vectorFieldName),
-			Namespace: vectorFieldNamespace,
-			Type:      ConvertFieldType(vectorFieldType),
+			Namespace: ExtractNamespace(convertedVectorType),
+			Type:      convertedVectorType,
 			IsArray:   true,
 		}
 	}
+	convertedType := ConvertFieldType(fieldType)
 	return &fbs.Field{
 		Name:      utils.ToSnakeCase(fieldName),
-		Namespace: fieldNamespace,
-		Type:      ConvertFieldType(fieldType),
+		Namespace: ExtractNamespace(convertedType),
+		Type:      convertedType,
 	}
 }
 

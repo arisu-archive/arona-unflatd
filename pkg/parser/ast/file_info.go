@@ -5,9 +5,16 @@ import (
 	"strings"
 )
 
+type UsingInfo struct {
+	Alias   string
+	Target  string
+	InScope bool
+}
+
 type FileInfo struct {
 	FileName  string
 	Namespace string
+	Usings    []UsingInfo
 	Enums     map[string]*EnumInfo
 	Structs   map[string]*StructInfo
 }

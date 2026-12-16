@@ -102,34 +102,15 @@ func (c *Command) Execute(cobraCmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create parser: %w", err)
 	}
-	processedFiles, err := c.processFiles(ctx, files, parser)
+	parsedUnits, err := c.processFiles(ctx, files, parser)
 	if err != nil {
 		return err
 	}
 
-	// Post processing: Fixing the imports
-	fixImports(processedFiles)
-	refCount := make(fbs.SchemaReference)
-	for _, file := range processedFiles {
-		for _, imp := range file.Schema.Imports {
-			refCount[imp] = append(refCount[imp], file.Schema)
-		}
-	}
-
-	// Remove the schemas that are not referenced and not equal to the namespace.
-	var filteredFiles []ProcessedFile
-	for _, file := range processedFiles {
-		// No reference and not equal to the namespace
-		schemaFile := strings.TrimSuffix(filepath.Base(file.Path), filepath.Ext(file.Path))
-		if !refCount.HasNamespace(schemaFile, c.opts.namespace) && file.Schema.Namespace != c.opts.namespace {
-			c.logger.Debug("Removing dangling schema", "path", file.Path, "namespace", file.Schema.Namespace)
-			continue
-		}
-
-		c.logger.Debug("This is a valid schema", "path", file.Path, "namespace", file.Schema.Namespace)
-		// Force the namespace to the specified namespace (As go flatc cannot handle flatbuffers without namespace)
-		file.Schema.Namespace = c.opts.namespace
-		filteredFiles = append(filteredFiles, file)
+	resolver := newSchemaResolver(parsedUnits)
+	filteredFiles, err := resolver.resolveReachable(c.opts.namespace)
+	if err != nil {
+		return fmt.Errorf("failed to resolve schemas for namespace %q: %w", c.opts.namespace, err)
 	}
 
 	// Write all the schemas to output
@@ -152,8 +133,8 @@ func (c *Command) processFiles(
 	ctx context.Context,
 	files []string,
 	parser *query.Parser,
-) ([]ProcessedFile, error) {
-	processedFiles := make([]ProcessedFile, 0, len(files))
+) ([]parsedUnit, error) {
+	parsedUnits := make([]parsedUnit, 0, len(files))
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("processing source files: %w", err)
@@ -161,12 +142,12 @@ func (c *Command) processFiles(
 
 		fullPath := filepath.Join(c.opts.input, file)
 		c.logger.InfoContext(ctx, "Processing file", "file", fullPath)
-		structs, err := parser.ProcessFile(ctx, fullPath)
+		fileInfo, err := parser.ProcessFile(ctx, fullPath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to process file: %w", err)
 		}
 
-		schema, err := c.converter.Convert(structs)
+		schema, err := c.converter.Convert(fileInfo)
 		if err != nil {
 			if errors.Is(err, conversion.ErrNoTablesOrEnumsFound) {
 				c.logger.DebugContext(ctx, "No tables or enums found in file", "file", fullPath)
@@ -177,30 +158,13 @@ func (c *Command) processFiles(
 
 		c.logger.DebugContext(ctx, "FlatBuffer schema", "fbs", schema)
 		c.logger.InfoContext(ctx, "Generated FlatBuffer schema", "file", fullPath)
-		processedFiles = append(processedFiles, ProcessedFile{Path: fullPath, Schema: schema})
+		parsedUnits = append(parsedUnits, parsedUnit{
+			file:       ProcessedFile{Path: fullPath, Schema: schema},
+			outputStem: strings.TrimSuffix(filepath.Base(fullPath), filepath.Ext(fullPath)),
+			namespace:  fileInfo.Namespace,
+			usings:     fileInfo.Usings,
+		})
 	}
 
-	return processedFiles, nil
-}
-
-func fixImports(files []ProcessedFile) {
-	for _, file := range files {
-		imports := make(map[string]struct{})
-		for _, table := range file.Schema.Tables {
-			for _, field := range table.Fields {
-				if field.Namespace != "" {
-					field.Type = strings.TrimPrefix(field.Type, field.Namespace+".")
-				}
-				if !field.IsPrimitive() {
-					imports[field.Type] = struct{}{}
-				}
-			}
-		}
-
-		// Convert unique imports to slice
-		file.Schema.Imports = make([]string, 0, len(imports))
-		for imp := range imports {
-			file.Schema.Imports = append(file.Schema.Imports, imp)
-		}
-	}
+	return parsedUnits, nil
 }
