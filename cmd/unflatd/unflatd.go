@@ -19,6 +19,8 @@ import (
 	"github.com/arisu-archive/arona-unflatd/pkg/parser/query"
 )
 
+const sourceEnumCommentPrefix = "// arona-unflatd: source-enum "
+
 type Command struct {
 	cmd       *cobra.Command
 	converter *conversion.SchemaConverter
@@ -113,20 +115,29 @@ func (c *Command) Execute(cobraCmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("failed to resolve schemas for namespace %q: %w", c.opts.namespace, err)
 	}
 
-	// Write all the schemas to output
-	for _, file := range filteredFiles {
+	// Write all the schemas to output.
+	for _, resolved := range filteredFiles {
+		file := resolved.file
 		baseFile := strings.TrimSuffix(filepath.Base(file.Path), filepath.Ext(file.Path))
 		outputPath := filepath.Join(c.opts.output, baseFile+".fbs")
 		c.logger.Debug("Schema", "schema", file.Schema)
 		c.logger.Info("Writing FlatBuffer schema", "file", outputPath)
-		v := fbs.NewSchemaVisitor()
-		result := v.VisitSchema(file.Schema)
+		result := renderSchema(resolved)
 		c.logger.Debug("Generated FlatBuffer source code", "result", result)
 		if writeErr := os.WriteFile(outputPath, []byte(result), 0o600); writeErr != nil {
 			return fmt.Errorf("failed to write FlatBuffer schema: %w", writeErr)
 		}
 	}
 	return nil
+}
+
+func renderSchema(resolved resolvedFile) string {
+	v := fbs.NewSchemaVisitor()
+	body := v.VisitSchema(resolved.file.Schema)
+	if resolved.sourceEnum == "" {
+		return body
+	}
+	return sourceEnumCommentPrefix + resolved.sourceEnum + "\n" + body
 }
 
 func (c *Command) processFiles(

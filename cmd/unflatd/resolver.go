@@ -18,6 +18,11 @@ type parsedUnit struct {
 	usings     []ast.UsingInfo
 }
 
+type resolvedFile struct {
+	file       ProcessedFile
+	sourceEnum string
+}
+
 type typeKey struct {
 	namespace string
 	name      string
@@ -76,7 +81,7 @@ func (r *schemaResolver) recordNamespacePrefixes(namespace string) {
 	}
 }
 
-func (r *schemaResolver) resolveReachable(targetNamespace, outputDir string) ([]ProcessedFile, error) {
+func (r *schemaResolver) resolveReachable(targetNamespace, outputDir string) ([]resolvedFile, error) {
 	queue := make([]int, 0)
 	visited := make(map[int]bool)
 
@@ -110,14 +115,33 @@ func (r *schemaResolver) resolveReachable(targetNamespace, outputDir string) ([]
 		return nil, err
 	}
 
-	result := make([]ProcessedFile, 0, len(reachable))
+	result := make([]resolvedFile, 0, len(reachable))
 	for _, unitIdx := range reachable {
 		unit := r.units[unitIdx]
+		sourceEnum := foreignSourceEnum(unit, targetNamespace)
 		// Force the namespace to the specified namespace (go flatc requires a unified namespace).
 		unit.file.Schema.Namespace = targetNamespace
-		result = append(result, unit.file)
+		result = append(result, resolvedFile{
+			file:       unit.file,
+			sourceEnum: sourceEnum,
+		})
 	}
 	return result, nil
+}
+
+func foreignSourceEnum(unit parsedUnit, targetNamespace string) string {
+	if unit.namespace == "" || unit.namespace == targetNamespace {
+		return ""
+	}
+	schema := unit.file.Schema
+	if schema == nil || len(schema.Enums) != 1 || len(schema.Tables) != 0 || len(schema.RootTypes) != 0 {
+		return ""
+	}
+	enumName := schema.Enums[0].Name
+	if enumName == "" {
+		return ""
+	}
+	return unit.namespace + "." + enumName
 }
 
 func (r *schemaResolver) resolveUnitFields(unitIdx int) ([]int, error) {
