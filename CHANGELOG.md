@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.0](https://github.com/arisu-archive/arona-unflatd/compare/v0.0.3...v0.1.0) (2026-12-16)
+
+
+### Features
+
+* **unflatd:** preserve declaring namespace comment for foreign enums ([9dc368a](https://github.com/arisu-archive/arona-unflatd/commit/9dc368aab5b2a5a78397e514df9030a44702d01e))
+* **unflatd:** retain the declaring namespace of imported enums ([8744e8b](https://github.com/arisu-archive/arona-unflatd/commit/8744e8b051339b1fef502aa8c6ba1589afc319f6))
+
+
+### Bug Fixes
+
+* **unflatd:** reject destination output aliases and outer fallback on bound namespaces ([5172eaa](https://github.com/arisu-archive/arona-unflatd/commit/5172eaafb492d75d68ac873495253f1920ec1f7f))
+* **unflatd:** resolve referenced types in their declaring C# namespace ([42bb5f4](https://github.com/arisu-archive/arona-unflatd/commit/42bb5f4340045796dfda075077d51a48c1a38db5))
+* **unflatd:** resolve types by C# namespace and using scope ([bafc762](https://github.com/arisu-archive/arona-unflatd/commit/bafc762db568167c4bb6cac9991851cf29205125))
+
 ## [0.0.3](https://github.com/arisu-archive/arona-unflatd/compare/v0.0.2...v0.0.3) (2026-08-23)
 
 
