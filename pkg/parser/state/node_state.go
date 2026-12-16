@@ -14,6 +14,7 @@ type NodeState interface {
 // Create concrete states for each node type.
 type (
 	NamespaceState struct{}
+	UsingState     struct{}
 	EnumState      struct{}
 	StructState    struct{}
 	FieldState     struct{}
@@ -23,6 +24,12 @@ type (
 
 func (*NamespaceState) Visit(v visitor.Visitor, state *analyzer.ParsingState) {
 	v.VisitNamespace(state.Namespace)
+}
+
+func (*UsingState) Visit(v visitor.Visitor, state *analyzer.ParsingState) {
+	if usingVisitor, ok := v.(visitor.UsingVisitor); ok {
+		usingVisitor.VisitUsing(state.Using)
+	}
 }
 
 func (*EnumState) Visit(v visitor.Visitor, state *analyzer.ParsingState) {

@@ -24,6 +24,10 @@ func (b *ASTBuilder) SetNamespace(namespace string) {
 	}
 }
 
+func (b *ASTBuilder) AddUsing(using ast.UsingInfo) {
+	b.fileInfo.Usings = append(b.fileInfo.Usings, using)
+}
+
 func (b *ASTBuilder) AddEnum(enumInfo *ast.EnumInfo) {
 	if _, exists := b.fileInfo.Enums[enumInfo.Name]; !exists {
 		b.fileInfo.Enums[enumInfo.Name] = enumInfo
@@ -70,6 +74,7 @@ func (b *ASTBuilder) Build() *ast.FileInfo {
 }
 
 func (b *ASTBuilder) Reset() {
+	b.currentStruct = ""
 	b.fileInfo = &ast.FileInfo{
 		Enums:   make(map[string]*ast.EnumInfo),
 		Structs: make(map[string]*ast.StructInfo),

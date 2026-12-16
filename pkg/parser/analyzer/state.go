@@ -4,6 +4,7 @@ import "github.com/arisu-archive/arona-unflatd/pkg/parser/ast"
 
 type ParsingState struct {
 	Namespace          string
+	Using              ast.UsingInfo
 	Name               string
 	Modifiers          []string
 	Field              ast.FieldInfo
@@ -15,6 +16,7 @@ type ParsingState struct {
 
 func (state *ParsingState) Reset() {
 	state.Namespace = ""
+	state.Using = ast.UsingInfo{}
 	state.Name = ""
 	state.Modifiers = []string{}
 	state.Field = ast.FieldInfo{}

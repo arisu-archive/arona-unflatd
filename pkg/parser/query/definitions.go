@@ -1,6 +1,9 @@
 package query
 
 const StructParsingQuery = `
+; Group0: Using directives
+(using_directive) @using_directive
+
 ; Group1: Namespace
 [
   (file_scoped_namespace_declaration

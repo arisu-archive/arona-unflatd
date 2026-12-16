@@ -47,6 +47,18 @@ arona-unflatd decompile \
   -o ./schema_output
 ```
 
+### Generated Schema Output
+
+Generated `.fbs` files keep their standalone contract unchanged: all reachable schemas are flattened into the target `--namespace` (default `FlatData`), preserving their existing `include` statements, type definitions, and output filenames so each output directory remains self-contained and directly compilable.
+
+When a reachable schema comes from a named C# namespace different from the target `--namespace` and declares only a single `enum` (no tables, additional enums, or `root_type` declarations), `arona-unflatd` prefixes the generated `.fbs` file with a single FlatBuffers line comment followed by `LF`:
+
+```fbs
+// arona-unflatd: source-enum <declaring.namespace.EnumName>
+```
+
+The remainder of the generated schema is byte-identical to the standalone output. Local declarations, tables, mixed-declaration files, and global-namespace declarations are emitted without this header comment.
+
 ## Technical Overview
 
 ### Parsing Pipeline

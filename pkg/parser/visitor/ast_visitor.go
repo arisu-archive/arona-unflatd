@@ -19,6 +19,10 @@ func (v *ASTVisitor) VisitNamespace(namespace string) {
 	v.builder.SetNamespace(namespace)
 }
 
+func (v *ASTVisitor) VisitUsing(using ast.UsingInfo) {
+	v.builder.AddUsing(using)
+}
+
 func (v *ASTVisitor) VisitEnum(enumInfo *ast.EnumInfo) {
 	v.builder.AddEnum(enumInfo)
 }

@@ -147,6 +147,43 @@ var _ = Describe("SchemaConverter", func() {
 				Expect(schema.Tables[0].Fields).To(HaveLen(2))
 			})
 
+			It("should extract namespace after unwrapping nullable qualified types", func() {
+				fileInfo := &ast.FileInfo{
+					Namespace: "Consumer",
+					Structs: map[string]*ast.StructInfo{
+						"Holder": {
+							Name:     "Holder",
+							BaseList: []string{"IFlatbufferObject"},
+							Fields: []*ast.FieldInfo{
+								{
+									Name:      "Wrapped",
+									Type:      "Nullable<Domain.Category>",
+									Modifiers: []string{"public"},
+								},
+								{
+									Name:      "Optional",
+									Type:      "Domain.Category?",
+									Modifiers: []string{"public"},
+								},
+							},
+							Methods: map[string]*ast.MethodInfo{
+								"AddWrapped":  {Name: "AddWrapped"},
+								"AddOptional": {Name: "AddOptional"},
+							},
+						},
+					},
+				}
+
+				schema, err := converter.Convert(fileInfo)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(schema.Tables).To(HaveLen(1))
+				Expect(schema.Tables[0].Fields).To(HaveLen(2))
+				Expect(schema.Tables[0].Fields[0].Namespace).To(Equal("Domain"))
+				Expect(schema.Tables[0].Fields[0].Type).To(Equal("Domain.Category"))
+				Expect(schema.Tables[0].Fields[1].Namespace).To(Equal("Domain"))
+				Expect(schema.Tables[0].Fields[1].Type).To(Equal("Domain.Category"))
+			})
+
 			Context("when the struct is not a flatbuffer type", func() {
 				It("should not convert the struct", func() {
 					fileInfo := &ast.FileInfo{

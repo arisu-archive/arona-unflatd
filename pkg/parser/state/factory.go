@@ -6,6 +6,8 @@ func DetermineState(state *analyzer.ParsingState) NodeState {
 	switch {
 	case state.Namespace != "":
 		return &NamespaceState{}
+	case state.Using.Target != "":
+		return &UsingState{}
 	case state.Enum.Name != "":
 		return &EnumState{}
 	case state.Field.Name != "":
