@@ -472,4 +472,231 @@ public struct Container : IFlatbufferObject {
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("collision"))
 	})
+
+	It("rejects case-aliasing output filenames on case-insensitive filesystems in both directory orders", func() {
+		probeDir := filepath.Join(tmpDir, "fs-probe")
+		Expect(os.MkdirAll(probeDir, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(probeDir, "ABC"), nil, 0o600)).To(Succeed())
+		_, statErr := os.Stat(filepath.Join(probeDir, "abc"))
+		isCaseInsensitive := statErr == nil
+
+		for _, dirs := range [][2]string{{"a", "z"}, {"z", "a"}} {
+			caseIn := filepath.Join(tmpDir, "case-in-"+dirs[0]+dirs[1])
+			caseOut := filepath.Join(tmpDir, "case-out-"+dirs[0]+dirs[1])
+			writeSourceFiles(caseIn, map[string]string{
+				dirs[0] + "/UIState.cs": `namespace Client;
+public enum UIState : int { Zero = 0, Ready = 7 }
+`,
+				dirs[1] + "/UiState.cs": `namespace Shared;
+public enum UiState : int { Zero = 0, Active = 8 }
+`,
+				"Container.cs": `namespace Consumer;
+public struct Container : IFlatbufferObject {
+	public Client.UIState First { get; }
+	public Shared.UiState Second { get; }
+	public static void AddFirst(FlatBufferBuilder builder, Client.UIState v) { }
+	public static void AddSecond(FlatBufferBuilder builder, Shared.UiState v) { }
+}
+`,
+			})
+
+			err := runDecompile(caseIn, caseOut, "Consumer")
+			if isCaseInsensitive {
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("collision"))
+				Expect(readDirSchemas(caseOut)).To(BeEmpty())
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+				schemas := readDirSchemas(caseOut)
+				Expect(schemas).To(HaveLen(3))
+				Expect(schemas["UIState.fbs"]).To(ContainSubstring("Ready = 7,"))
+				Expect(schemas["UiState.fbs"]).To(ContainSubstring("Active = 8,"))
+			}
+		}
+
+		// Ordinary distinct mixed-case names must still succeed in both orders.
+		okIn := filepath.Join(tmpDir, "mixed-ok-in")
+		okOut := filepath.Join(tmpDir, "mixed-ok-out")
+		writeSourceFiles(okIn, map[string]string{
+			"a/UIState.cs": `namespace Client;
+public enum UIState : int { Zero = 0, Ready = 7 }
+`,
+			"z/Another.cs": `namespace Shared;
+public enum Another : int { Zero = 0, Active = 8 }
+`,
+			"Container.cs": `namespace Consumer;
+public struct Container : IFlatbufferObject {
+	public Client.UIState First { get; }
+	public Shared.Another Second { get; }
+	public static void AddFirst(FlatBufferBuilder builder, Client.UIState v) { }
+	public static void AddSecond(FlatBufferBuilder builder, Shared.Another v) { }
+}
+`,
+		})
+		Expect(runDecompile(okIn, okOut, "Consumer")).To(Succeed())
+		okSchemas := readDirSchemas(okOut)
+		Expect(okSchemas).To(HaveLen(3))
+		Expect(okSchemas["UIState.fbs"]).To(ContainSubstring("Ready = 7,"))
+		Expect(okSchemas["Another.fbs"]).To(ContainSubstring("Active = 8,"))
+	})
+
+	It("rejects missing members in the nearest bound namespace for qualified, aliased, and nested-using refs", func() {
+		baseFiles := map[string]string{
+			"z/Category.cs": domainCategoryCS,
+			"z/SubCategory.cs": `namespace Domain.Sub;
+public enum SubCategory : int { Zero = 0, OuterSub = 13 }
+`,
+			"near/Other.cs": `namespace Consumer.Domain;
+public enum Other : int { Zero = 0, Local = 11 }
+`,
+		}
+
+		cases := []struct {
+			name      string
+			container string
+		}{
+			{
+				name: "qualified-missing",
+				container: `namespace Consumer;
+public struct Container : IFlatbufferObject {
+	public Domain.Category Kind { get; }
+	public static void AddKind(FlatBufferBuilder builder, Domain.Category v) { }
+}
+`,
+			},
+			{
+				name: "qualified-alias-missing",
+				container: `namespace Consumer;
+using Scope = Domain;
+public struct Container : IFlatbufferObject {
+	public Scope.Category Kind { get; }
+	public static void AddKind(FlatBufferBuilder builder, Scope.Category v) { }
+}
+`,
+			},
+			{
+				name: "type-alias-missing",
+				container: `namespace Consumer;
+using Cat = Domain.Category;
+public struct Container : IFlatbufferObject {
+	public Cat Kind { get; }
+	public static void AddKind(FlatBufferBuilder builder, Cat v) { }
+}
+`,
+			},
+			{
+				name: "nested-using-missing",
+				container: `namespace Consumer;
+using Domain.Sub;
+public struct Container : IFlatbufferObject {
+	public SubCategory Kind { get; }
+	public static void AddKind(FlatBufferBuilder builder, SubCategory v) { }
+}
+`,
+			},
+		}
+
+		for _, tc := range cases {
+			caseIn := filepath.Join(tmpDir, tc.name+"-in")
+			caseOut := filepath.Join(tmpDir, tc.name+"-out")
+			writeSourceFiles(caseIn, baseFiles)
+			writeSourceFiles(caseIn, map[string]string{"Container.cs": tc.container})
+
+			err := runDecompile(caseIn, caseOut, "Consumer")
+			Expect(err).To(HaveOccurred(), tc.name)
+			Expect(err.Error()).To(ContainSubstring("unresolved"), tc.name)
+			Expect(readDirSchemas(caseOut)).To(BeEmpty(), tc.name)
+		}
+	})
+
+	It("resolves near members, global:: escapes, and outer fallback when nearest namespace is absent", func() {
+		nearFiles := map[string]string{
+			"z/Category.cs": domainCategoryCS,
+			"z/SubCategory.cs": `namespace Domain.Sub;
+public enum SubCategory : int { Zero = 0, OuterSub = 13 }
+`,
+			"near/Other.cs": `namespace Consumer.Domain;
+public enum Other : int { Zero = 0, Local = 11 }
+`,
+			"near/Category.cs": `namespace Consumer.Domain;
+public enum Category : int { Zero = 0, Real = 31 }
+`,
+			"near/SubCategory.cs": `namespace Consumer.Domain.Sub;
+public enum SubCategory : int { Zero = 0, NearSub = 32 }
+`,
+		}
+
+		// Near qualified, near namespace-scoped alias, and near nested using resolve to Consumer.Domain.*
+		nearIn := filepath.Join(tmpDir, "near-ok-in")
+		nearOut := filepath.Join(tmpDir, "near-ok-out")
+		writeSourceFiles(nearIn, nearFiles)
+		writeSourceFiles(nearIn, map[string]string{
+			"Container.cs": `namespace Consumer;
+using Scope = Domain;
+using Domain.Sub;
+public struct Container : IFlatbufferObject {
+	public Domain.Category Direct { get; }
+	public Scope.Category Aliased { get; }
+	public SubCategory Nested { get; }
+	public static void AddDirect(FlatBufferBuilder builder, Domain.Category v) { }
+	public static void AddAliased(FlatBufferBuilder builder, Scope.Category v) { }
+	public static void AddNested(FlatBufferBuilder builder, SubCategory v) { }
+}
+`,
+		})
+		Expect(runDecompile(nearIn, nearOut, "Consumer")).To(Succeed())
+		nearSchemas := readDirSchemas(nearOut)
+		Expect(nearSchemas["Category.fbs"]).To(ContainSubstring("Real = 31,"))
+		Expect(nearSchemas["SubCategory.fbs"]).To(ContainSubstring("NearSub = 32,"))
+
+		// Explicit global:: bypasses Consumer.Domain and resolves outer Domain.*
+		globalIn := filepath.Join(tmpDir, "global-ok-in")
+		globalOut := filepath.Join(tmpDir, "global-ok-out")
+		writeSourceFiles(globalIn, map[string]string{
+			"z/Category.cs": domainCategoryCS,
+			"z/SubCategory.cs": `namespace Domain.Sub;
+public enum SubCategory : int { Zero = 0, OuterSub = 13 }
+`,
+			"near/Other.cs": `namespace Consumer.Domain;
+public enum Other : int { Zero = 0, Local = 11 }
+`,
+			"Container.cs": `namespace Consumer;
+using global::Domain.Sub;
+public struct Container : IFlatbufferObject {
+	public global::Domain.Category Direct { get; }
+	public SubCategory Nested { get; }
+	public static void AddDirect(FlatBufferBuilder builder, global::Domain.Category v) { }
+	public static void AddNested(FlatBufferBuilder builder, SubCategory v) { }
+}
+`,
+		})
+		Expect(runDecompile(globalIn, globalOut, "Consumer")).To(Succeed())
+		globalSchemas := readDirSchemas(globalOut)
+		Expect(globalSchemas["Category.fbs"]).To(ContainSubstring("Primary = 7,"))
+		Expect(globalSchemas["SubCategory.fbs"]).To(ContainSubstring("OuterSub = 13,"))
+
+		// When Consumer.Domain is absent, Scope = Domain and nested using fall back to outer Domain.
+		fallbackIn := filepath.Join(tmpDir, "fallback-ok-in")
+		fallbackOut := filepath.Join(tmpDir, "fallback-ok-out")
+		writeSourceFiles(fallbackIn, map[string]string{
+			"z/Category.cs": domainCategoryCS,
+			"z/SubCategory.cs": `namespace Domain.Sub;
+public enum SubCategory : int { Zero = 0, OuterSub = 13 }
+`,
+			"Container.cs": `namespace Consumer;
+using Scope = Domain;
+using Domain.Sub;
+public struct Container : IFlatbufferObject {
+	public Scope.Category Aliased { get; }
+	public SubCategory Nested { get; }
+	public static void AddAliased(FlatBufferBuilder builder, Scope.Category v) { }
+	public static void AddNested(FlatBufferBuilder builder, SubCategory v) { }
+}
+`,
+		})
+		Expect(runDecompile(fallbackIn, fallbackOut, "Consumer")).To(Succeed())
+		fallbackSchemas := readDirSchemas(fallbackOut)
+		Expect(fallbackSchemas["Category.fbs"]).To(ContainSubstring("Primary = 7,"))
+		Expect(fallbackSchemas["SubCategory.fbs"]).To(ContainSubstring("OuterSub = 13,"))
+	})
 })

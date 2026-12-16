@@ -108,7 +108,7 @@ func (c *Command) Execute(cobraCmd *cobra.Command, _ []string) error {
 	}
 
 	resolver := newSchemaResolver(parsedUnits)
-	filteredFiles, err := resolver.resolveReachable(c.opts.namespace)
+	filteredFiles, err := resolver.resolveReachable(c.opts.namespace, c.opts.output)
 	if err != nil {
 		return fmt.Errorf("failed to resolve schemas for namespace %q: %w", c.opts.namespace, err)
 	}

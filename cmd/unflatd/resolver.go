@@ -1,9 +1,12 @@
 package unflatd
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/arisu-archive/arona-unflatd/pkg/parser/ast"
 )
@@ -73,7 +76,7 @@ func (r *schemaResolver) recordNamespacePrefixes(namespace string) {
 	}
 }
 
-func (r *schemaResolver) resolveReachable(targetNamespace string) ([]ProcessedFile, error) {
+func (r *schemaResolver) resolveReachable(targetNamespace, outputDir string) ([]ProcessedFile, error) {
 	queue := make([]int, 0)
 	visited := make(map[int]bool)
 
@@ -103,7 +106,7 @@ func (r *schemaResolver) resolveReachable(targetNamespace string) ([]ProcessedFi
 	}
 
 	slices.Sort(reachable)
-	if err := r.validateCollisions(reachable, targetNamespace); err != nil {
+	if err := r.validateCollisions(reachable, targetNamespace, outputDir); err != nil {
 		return nil, err
 	}
 
@@ -157,9 +160,11 @@ func (r *schemaResolver) resolveUnitFields(unitIdx int) ([]int, error) {
 	return deps, nil
 }
 
-func (r *schemaResolver) validateCollisions(reachable []int, targetNamespace string) error {
+func (r *schemaResolver) validateCollisions(reachable []int, targetNamespace, outputDir string) error {
 	seenOutputs := make(map[string]int, len(reachable))
 	seenTypes := make(map[string]int, len(reachable))
+	foldedGroups := make(map[string][]int, len(reachable))
+	nonASCIIUnits := make([]int, 0)
 
 	for _, unitIdx := range reachable {
 		unit := r.units[unitIdx]
@@ -175,6 +180,12 @@ func (r *schemaResolver) validateCollisions(reachable []int, targetNamespace str
 			)
 		}
 		seenOutputs[unit.outputStem] = unitIdx
+
+		foldedKey := strings.ToLower(unit.outputStem)
+		foldedGroups[foldedKey] = append(foldedGroups[foldedKey], unitIdx)
+		if hasNonASCII(unit.outputStem) {
+			nonASCIIUnits = append(nonASCIIUnits, unitIdx)
+		}
 
 		for _, typeName := range unitDeclaredNames(unit) {
 			if prevIdx, exists := seenTypes[typeName]; exists && prevIdx != unitIdx {
@@ -192,7 +203,125 @@ func (r *schemaResolver) validateCollisions(reachable []int, targetNamespace str
 			seenTypes[typeName] = unitIdx
 		}
 	}
+
+	candidates := collectAliasProbeCandidates(foldedGroups, nonASCIIUnits)
+	if len(candidates) == 0 {
+		return nil
+	}
+	return r.probeFilesystemAliases(outputDir, candidates)
+}
+
+func collectAliasProbeCandidates(foldedGroups map[string][]int, nonASCIIUnits []int) []int {
+	candidateSet := make(map[int]struct{})
+	for _, group := range foldedGroups {
+		if len(group) > 1 {
+			for _, idx := range group {
+				candidateSet[idx] = struct{}{}
+			}
+		}
+	}
+	if len(nonASCIIUnits) > 1 {
+		for _, idx := range nonASCIIUnits {
+			candidateSet[idx] = struct{}{}
+		}
+	}
+	if len(candidateSet) == 0 {
+		return nil
+	}
+
+	candidates := make([]int, 0, len(candidateSet))
+	for idx := range candidateSet {
+		candidates = append(candidates, idx)
+	}
+	slices.Sort(candidates)
+	return candidates
+}
+
+type probedOutput struct {
+	unitIdx int
+	info    os.FileInfo
+}
+
+func (r *schemaResolver) probeFilesystemAliases(outputDir string, candidates []int) error {
+	probeDir, err := os.MkdirTemp(outputDir, ".unflatd-probe-*")
+	if err != nil {
+		return fmt.Errorf("create output collision probe directory: %w", err)
+	}
+	defer func() {
+		_ = os.RemoveAll(probeDir)
+	}()
+
+	root, err := os.OpenRoot(probeDir)
+	if err != nil {
+		return fmt.Errorf("open output collision probe directory: %w", err)
+	}
+	defer func() {
+		_ = root.Close()
+	}()
+
+	const probeFilePerm = 0o600
+	probed := make([]probedOutput, 0, len(candidates))
+	for _, unitIdx := range candidates {
+		unit := r.units[unitIdx]
+		fileName := unit.outputStem + ".fbs"
+		file, openErr := root.OpenFile(fileName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, probeFilePerm)
+		if errors.Is(openErr, os.ErrExist) {
+			prev := r.findAliasedProbedUnit(root, probed, fileName, unit.outputStem)
+			return fmt.Errorf(
+				"output file collision: %q (%s, namespace %q) aliases %q (%s, namespace %q) on destination filesystem",
+				fileName,
+				unit.file.Path,
+				unit.namespace,
+				prev.outputStem+".fbs",
+				prev.file.Path,
+				prev.namespace,
+			)
+		}
+		if openErr != nil {
+			return fmt.Errorf("probe output filename %q: %w", fileName, openErr)
+		}
+
+		info, statErr := file.Stat()
+		closeErr := file.Close()
+		if statErr != nil {
+			return fmt.Errorf("stat probe file %q: %w", fileName, statErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close probe file %q: %w", fileName, closeErr)
+		}
+		probed = append(probed, probedOutput{unitIdx: unitIdx, info: info})
+	}
 	return nil
+}
+
+func (r *schemaResolver) findAliasedProbedUnit(
+	root *os.Root,
+	probed []probedOutput,
+	fileName string,
+	stem string,
+) parsedUnit {
+	if curInfo, err := root.Stat(fileName); err == nil {
+		for _, prev := range probed {
+			if os.SameFile(prev.info, curInfo) {
+				return r.units[prev.unitIdx]
+			}
+		}
+	}
+	for _, prev := range probed {
+		if strings.EqualFold(r.units[prev.unitIdx].outputStem, stem) {
+			return r.units[prev.unitIdx]
+		}
+	}
+	return r.units[probed[0].unitIdx]
+}
+
+func hasNonASCII(s string) bool {
+	for _, r := range s {
+		if r > unicode.MaxASCII {
+			return true
+		}
+	}
+	return false
 }
 
 func unitDeclaredNames(unit parsedUnit) []string {
@@ -230,9 +359,18 @@ func (r *schemaResolver) resolveQualified(unit parsedUnit, rawType string) (decl
 			}
 		}
 
-		full := joinNamespace(enc, rawType)
-		if matches := r.decls[splitTypeName(full)]; len(matches) > 0 {
-			return r.selectUnique(matches, rawType)
+		cand := joinNamespace(enc, firstSeg)
+		_, isNS := r.namespaces[cand]
+		isType := len(r.decls[typeKey{namespace: enc, name: firstSeg}]) > 0
+		if isNS || isType {
+			if !isNS {
+				return declaredType{}, fmt.Errorf(
+					"unresolved type reference %q in namespace %q",
+					rawType,
+					unit.namespace,
+				)
+			}
+			return r.selectUnique(r.decls[splitTypeName(cand+"."+remainder)], rawType)
 		}
 
 		if enc == unit.namespace && unit.namespace != "" {
@@ -327,16 +465,11 @@ func (r *schemaResolver) resolveAlias(
 }
 
 func (r *schemaResolver) lookupAliasExpansion(scopeNS, expanded string) []declaredType {
-	if rest, ok := strings.CutPrefix(expanded, "global::"); ok {
-		return r.decls[splitTypeName(rest)]
+	bound, ok := r.bindLeftmost(scopeNS, expanded)
+	if !ok || bound == "" {
+		return nil
 	}
-	for _, enc := range enclosingNamespaces(scopeNS) {
-		full := joinNamespace(enc, expanded)
-		if matches := r.decls[splitTypeName(full)]; len(matches) > 0 {
-			return matches
-		}
-	}
-	return nil
+	return r.decls[splitTypeName(bound)]
 }
 
 func (r *schemaResolver) lookupInUsings(unit parsedUnit, typeName string, inScope bool) []declaredType {
@@ -345,26 +478,53 @@ func (r *schemaResolver) lookupInUsings(unit parsedUnit, typeName string, inScop
 		if using.InScope != inScope || using.Alias != "" {
 			continue
 		}
-		resolvedNS := r.resolveUsingNamespace(unit.namespace, using.Target, inScope)
+		resolvedNS, ok := r.resolveUsingNamespace(unit.namespace, using.Target, inScope)
+		if !ok {
+			continue
+		}
 		matches = appendUniqueMatches(matches, r.decls[typeKey{namespace: resolvedNS, name: typeName}])
 	}
 	return matches
 }
 
-func (r *schemaResolver) resolveUsingNamespace(unitNS, target string, inScope bool) string {
+func (r *schemaResolver) resolveUsingNamespace(unitNS, target string, inScope bool) (string, bool) {
 	if rest, ok := strings.CutPrefix(target, "global::"); ok {
-		return rest
+		return rest, true
 	}
 	if !inScope {
-		return target
+		return target, true
 	}
-	for _, enc := range enclosingNamespaces(unitNS) {
-		candidate := joinNamespace(enc, target)
-		if _, exists := r.namespaces[candidate]; exists {
-			return candidate
+	bound, ok := r.bindLeftmost(unitNS, target)
+	if !ok {
+		return target, true
+	}
+	if bound == "" {
+		return "", false
+	}
+	return bound, true
+}
+
+func (r *schemaResolver) bindLeftmost(scopeNS, expr string) (string, bool) {
+	if rest, ok := strings.CutPrefix(expr, "global::"); ok {
+		return rest, true
+	}
+	firstSeg, remainder, hasDot := strings.Cut(expr, ".")
+	for _, enc := range enclosingNamespaces(scopeNS) {
+		cand := joinNamespace(enc, firstSeg)
+		_, isNS := r.namespaces[cand]
+		isType := len(r.decls[typeKey{namespace: enc, name: firstSeg}]) > 0
+		if !isNS && !isType {
+			continue
 		}
+		if !hasDot {
+			return cand, true
+		}
+		if !isNS {
+			return "", true
+		}
+		return cand + "." + remainder, true
 	}
-	return target
+	return "", false
 }
 
 func (r *schemaResolver) selectUnique(matches []declaredType, originalRef string) (declaredType, error) {
