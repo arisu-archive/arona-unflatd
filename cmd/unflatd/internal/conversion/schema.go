@@ -56,7 +56,7 @@ func (sc *SchemaConverter) processStructs(info *ast.FileInfo, schema *fbs.Schema
 		if structInfo.HasMethod("Finish" + structInfo.Name + "Buffer") {
 			schema.RootTypes = append(schema.RootTypes, structInfo.Name)
 		}
-		table := sc.createTable(structInfo)
+		table := sc.createTable(structInfo, info.Namespace)
 		if len(table.Fields) == 0 {
 			sc.logger.Debug("no fields found in table", "table", structInfo.Name)
 			continue
@@ -65,7 +65,7 @@ func (sc *SchemaConverter) processStructs(info *ast.FileInfo, schema *fbs.Schema
 	}
 }
 
-func (sc *SchemaConverter) createTable(structInfo *ast.StructInfo) fbs.Table {
+func (sc *SchemaConverter) createTable(structInfo *ast.StructInfo, fileNamespace string) fbs.Table {
 	if len(structInfo.Fields) == 0 {
 		return fbs.Table{}
 	}
@@ -92,7 +92,7 @@ func (sc *SchemaConverter) createTable(structInfo *ast.StructInfo) fbs.Table {
 	}
 
 	for _, field := range validFields {
-		field := sc.createField(structInfo, field.Name, field.Type)
+		field := sc.createField(structInfo, fileNamespace, field.Name, field.Type)
 		if table.FieldExists(field.Name) {
 			field.Name = field.Name + "_" + utils.Checksum(field.Name+field.Type)
 		}
@@ -101,44 +101,54 @@ func (sc *SchemaConverter) createTable(structInfo *ast.StructInfo) fbs.Table {
 	return table
 }
 
-func (sc *SchemaConverter) createField(structInfo *ast.StructInfo, fieldName, fieldType string) *fbs.Field {
+func (sc *SchemaConverter) createField(
+	structInfo *ast.StructInfo,
+	fileNamespace, fieldName, fieldType string,
+) *fbs.Field {
 	if structInfo.IsVector(fieldName, fieldType) {
 		vectorFieldName := structInfo.ToVectorFieldName(fieldName)
 		vectorFieldType, err := structInfo.GetVectorFieldType(vectorFieldName)
 		if err != nil {
 			// Since this is called from within a loop, we'll log the error and continue
 			sc.logger.Error("failed to get vector field type", "error", err)
-			convertedType := ConvertFieldType(fieldType)
-			return &fbs.Field{
-				Name:      utils.ToSnakeCase(vectorFieldName),
-				Namespace: ExtractNamespace(convertedType),
-				Type:      convertedType,
-			}
+			return newConvertedField(vectorFieldName, fieldType, fileNamespace, false)
 		}
-		convertedVectorType := ConvertFieldType(vectorFieldType)
-		return &fbs.Field{
-			Name:      utils.ToSnakeCase(vectorFieldName),
-			Namespace: ExtractNamespace(convertedVectorType),
-			Type:      convertedVectorType,
-			IsArray:   true,
+		return newConvertedField(vectorFieldName, vectorFieldType, fileNamespace, true)
+	}
+	return newConvertedField(fieldName, fieldType, fileNamespace, false)
+}
+
+func newConvertedField(fieldName, rawType, fileNamespace string, isArray bool) *fbs.Field {
+	unwrappedType := unwrapNullable(rawType)
+	convertedType := mapFieldKeyword(unwrappedType)
+	namespace := ExtractNamespace(convertedType)
+	if unwrappedType == typeUByte {
+		if fileNamespace != "" {
+			namespace = fileNamespace
+		} else {
+			namespace = "global::"
 		}
 	}
-	convertedType := ConvertFieldType(fieldType)
 	return &fbs.Field{
 		Name:      utils.ToSnakeCase(fieldName),
-		Namespace: ExtractNamespace(convertedType),
+		Namespace: namespace,
 		Type:      convertedType,
+		IsArray:   isArray,
 	}
 }
 
 func processEnums(info *ast.FileInfo, schema *fbs.Schema) error {
 	for _, name := range slices.Sorted(maps.Keys(info.Enums)) {
 		enumInfo := info.Enums[name]
-		dataType := ConvertFieldType(enumInfo.BaseType)
-		values, err := ConvertEnumValues(dataType, utils.Zip(enumInfo.Keys, enumInfo.Values))
+		members, err := pairEnumMembers(enumInfo.Keys, enumInfo.Values)
 		if err != nil {
 			return fmt.Errorf("convert enum %q: %w", enumInfo.Name, err)
 		}
+		values, err := ConvertEnumValues(enumInfo.BaseType, members)
+		if err != nil {
+			return fmt.Errorf("convert enum %q: %w", enumInfo.Name, err)
+		}
+		dataType := ConvertFieldType(enumInfo.BaseType)
 		schema.Enums = append(schema.Enums, fbs.Enum{
 			Name:     enumInfo.Name,
 			DataType: dataType,
@@ -146,4 +156,18 @@ func processEnums(info *ast.FileInfo, schema *fbs.Schema) error {
 		})
 	}
 	return nil
+}
+
+func pairEnumMembers(keys, values []string) ([]EnumMember, error) {
+	if len(keys) != len(values) {
+		return nil, fmt.Errorf("enum member count mismatch: %d names, %d values", len(keys), len(values))
+	}
+	members := make([]EnumMember, len(keys))
+	for i := range keys {
+		members[i] = EnumMember{
+			Name:  keys[i],
+			Value: values[i],
+		}
+	}
+	return members, nil
 }

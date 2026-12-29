@@ -41,9 +41,13 @@ type EnumValue struct {
 }
 
 func (f Field) IsPrimitive() bool {
+	// C# allows a user-defined type or alias named "ubyte"; conversion sets
+	// Namespace to the declaring lookup scope for those references, whereas
+	// mapped C# byte primitives leave Namespace empty.
 	primitiveTypes := map[string]bool{
 		"bool":    true,
 		"byte":    true,
+		"ubyte":   f.Namespace == "",
 		"sbyte":   true,
 		"char":    true,
 		"decimal": true,
