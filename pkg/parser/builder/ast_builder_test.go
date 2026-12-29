@@ -1,11 +1,11 @@
 package builder_test
 
 import (
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-
 	"github.com/arisu-archive/arona-unflatd/pkg/parser/ast"
 	"github.com/arisu-archive/arona-unflatd/pkg/parser/builder"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("ASTBuilder", func() {

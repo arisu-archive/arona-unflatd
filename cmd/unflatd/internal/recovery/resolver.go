@@ -1,25 +1,26 @@
-package unflatd
+package recovery
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
-	"unicode"
 
+	"github.com/arisu-archive/arona-unflatd/pkg/fbs"
 	"github.com/arisu-archive/arona-unflatd/pkg/parser/ast"
 )
 
 type parsedUnit struct {
-	file       ProcessedFile
+	path       string
+	schema     *fbs.Schema
 	outputStem string
 	namespace  string
 	usings     []ast.UsingInfo
 }
 
 type resolvedFile struct {
-	file       ProcessedFile
+	path       string
+	schema     *fbs.Schema
+	outputStem string
 	sourceEnum string
 }
 
@@ -49,7 +50,7 @@ func newSchemaResolver(units []parsedUnit) *schemaResolver {
 
 	for idx, unit := range units {
 		resolver.recordNamespacePrefixes(unit.namespace)
-		for _, table := range unit.file.Schema.Tables {
+		for _, table := range unit.schema.Tables {
 			key := typeKey{namespace: unit.namespace, name: table.Name}
 			resolver.decls[key] = append(resolver.decls[key], declaredType{
 				unitIndex: idx,
@@ -57,7 +58,7 @@ func newSchemaResolver(units []parsedUnit) *schemaResolver {
 				name:      table.Name,
 			})
 		}
-		for _, enum := range unit.file.Schema.Enums {
+		for _, enum := range unit.schema.Enums {
 			key := typeKey{namespace: unit.namespace, name: enum.Name}
 			resolver.decls[key] = append(resolver.decls[key], declaredType{
 				unitIndex: idx,
@@ -120,9 +121,11 @@ func (r *schemaResolver) resolveReachable(targetNamespace, outputDir string) ([]
 		unit := r.units[unitIdx]
 		sourceEnum := foreignSourceEnum(unit, targetNamespace)
 		// Force the namespace to the specified namespace (go flatc requires a unified namespace).
-		unit.file.Schema.Namespace = targetNamespace
+		unit.schema.Namespace = targetNamespace
 		result = append(result, resolvedFile{
-			file:       unit.file,
+			path:       unit.path,
+			schema:     unit.schema,
+			outputStem: unit.outputStem,
 			sourceEnum: sourceEnum,
 		})
 	}
@@ -133,7 +136,7 @@ func foreignSourceEnum(unit parsedUnit, targetNamespace string) string {
 	if unit.namespace == "" || unit.namespace == targetNamespace {
 		return ""
 	}
-	schema := unit.file.Schema
+	schema := unit.schema
 	if schema == nil || len(schema.Enums) != 1 || len(schema.Tables) != 0 || len(schema.RootTypes) != 0 {
 		return ""
 	}
@@ -149,7 +152,7 @@ func (r *schemaResolver) resolveUnitFields(unitIdx int) ([]int, error) {
 	importSet := make(map[string]struct{})
 	depSet := make(map[int]struct{})
 
-	for _, table := range unit.file.Schema.Tables {
+	for _, table := range unit.schema.Tables {
 		for _, field := range table.Fields {
 			if field.IsPrimitive() {
 				continue
@@ -157,7 +160,7 @@ func (r *schemaResolver) resolveUnitFields(unitIdx int) ([]int, error) {
 
 			target, err := r.resolveFieldType(unit, field.Type)
 			if err != nil {
-				return nil, fmt.Errorf("%s (%s.%s): %w", unit.file.Path, table.Name, field.Name, err)
+				return nil, fmt.Errorf("%s (%s.%s): %w", unit.path, table.Name, field.Name, err)
 			}
 
 			field.Type = target.name
@@ -174,7 +177,7 @@ func (r *schemaResolver) resolveUnitFields(unitIdx int) ([]int, error) {
 		imports = append(imports, imp)
 	}
 	slices.Sort(imports)
-	unit.file.Schema.Imports = imports
+	unit.schema.Imports = imports
 
 	deps := make([]int, 0, len(depSet))
 	for depIdx := range depSet {
@@ -182,181 +185,6 @@ func (r *schemaResolver) resolveUnitFields(unitIdx int) ([]int, error) {
 	}
 	slices.Sort(deps)
 	return deps, nil
-}
-
-func (r *schemaResolver) validateCollisions(reachable []int, targetNamespace, outputDir string) error {
-	seenOutputs := make(map[string]int, len(reachable))
-	seenTypes := make(map[string]int, len(reachable))
-	foldedGroups := make(map[string][]int, len(reachable))
-	nonASCIIUnits := make([]int, 0)
-
-	for _, unitIdx := range reachable {
-		unit := r.units[unitIdx]
-		if prevIdx, exists := seenOutputs[unit.outputStem]; exists {
-			prev := r.units[prevIdx]
-			return fmt.Errorf(
-				"output file collision for %q between %q (namespace %q) and %q (namespace %q)",
-				unit.outputStem+".fbs",
-				prev.file.Path,
-				prev.namespace,
-				unit.file.Path,
-				unit.namespace,
-			)
-		}
-		seenOutputs[unit.outputStem] = unitIdx
-
-		foldedKey := strings.ToLower(unit.outputStem)
-		foldedGroups[foldedKey] = append(foldedGroups[foldedKey], unitIdx)
-		if hasNonASCII(unit.outputStem) {
-			nonASCIIUnits = append(nonASCIIUnits, unitIdx)
-		}
-
-		for _, typeName := range unitDeclaredNames(unit) {
-			if prevIdx, exists := seenTypes[typeName]; exists && prevIdx != unitIdx {
-				prev := r.units[prevIdx]
-				return fmt.Errorf(
-					"flattened type name collision for %q in namespace %q between %q (%q) and %q (%q)",
-					typeName,
-					targetNamespace,
-					prev.file.Path,
-					prev.namespace,
-					unit.file.Path,
-					unit.namespace,
-				)
-			}
-			seenTypes[typeName] = unitIdx
-		}
-	}
-
-	candidates := collectAliasProbeCandidates(foldedGroups, nonASCIIUnits)
-	if len(candidates) == 0 {
-		return nil
-	}
-	return r.probeFilesystemAliases(outputDir, candidates)
-}
-
-func collectAliasProbeCandidates(foldedGroups map[string][]int, nonASCIIUnits []int) []int {
-	candidateSet := make(map[int]struct{})
-	for _, group := range foldedGroups {
-		if len(group) > 1 {
-			for _, idx := range group {
-				candidateSet[idx] = struct{}{}
-			}
-		}
-	}
-	if len(nonASCIIUnits) > 1 {
-		for _, idx := range nonASCIIUnits {
-			candidateSet[idx] = struct{}{}
-		}
-	}
-	if len(candidateSet) == 0 {
-		return nil
-	}
-
-	candidates := make([]int, 0, len(candidateSet))
-	for idx := range candidateSet {
-		candidates = append(candidates, idx)
-	}
-	slices.Sort(candidates)
-	return candidates
-}
-
-type probedOutput struct {
-	unitIdx int
-	info    os.FileInfo
-}
-
-func (r *schemaResolver) probeFilesystemAliases(outputDir string, candidates []int) error {
-	probeDir, err := os.MkdirTemp(outputDir, ".unflatd-probe-*")
-	if err != nil {
-		return fmt.Errorf("create output collision probe directory: %w", err)
-	}
-	defer func() {
-		_ = os.RemoveAll(probeDir)
-	}()
-
-	root, err := os.OpenRoot(probeDir)
-	if err != nil {
-		return fmt.Errorf("open output collision probe directory: %w", err)
-	}
-	defer func() {
-		_ = root.Close()
-	}()
-
-	const probeFilePerm = 0o600
-	probed := make([]probedOutput, 0, len(candidates))
-	for _, unitIdx := range candidates {
-		unit := r.units[unitIdx]
-		fileName := unit.outputStem + ".fbs"
-		file, openErr := root.OpenFile(fileName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, probeFilePerm)
-		if errors.Is(openErr, os.ErrExist) {
-			prev := r.findAliasedProbedUnit(root, probed, fileName, unit.outputStem)
-			return fmt.Errorf(
-				"output file collision: %q (%s, namespace %q) aliases %q (%s, namespace %q) on destination filesystem",
-				fileName,
-				unit.file.Path,
-				unit.namespace,
-				prev.outputStem+".fbs",
-				prev.file.Path,
-				prev.namespace,
-			)
-		}
-		if openErr != nil {
-			return fmt.Errorf("probe output filename %q: %w", fileName, openErr)
-		}
-
-		info, statErr := file.Stat()
-		closeErr := file.Close()
-		if statErr != nil {
-			return fmt.Errorf("stat probe file %q: %w", fileName, statErr)
-		}
-		if closeErr != nil {
-			return fmt.Errorf("close probe file %q: %w", fileName, closeErr)
-		}
-		probed = append(probed, probedOutput{unitIdx: unitIdx, info: info})
-	}
-	return nil
-}
-
-func (r *schemaResolver) findAliasedProbedUnit(
-	root *os.Root,
-	probed []probedOutput,
-	fileName string,
-	stem string,
-) parsedUnit {
-	if curInfo, err := root.Stat(fileName); err == nil {
-		for _, prev := range probed {
-			if os.SameFile(prev.info, curInfo) {
-				return r.units[prev.unitIdx]
-			}
-		}
-	}
-	for _, prev := range probed {
-		if strings.EqualFold(r.units[prev.unitIdx].outputStem, stem) {
-			return r.units[prev.unitIdx]
-		}
-	}
-	return r.units[probed[0].unitIdx]
-}
-
-func hasNonASCII(s string) bool {
-	for _, r := range s {
-		if r > unicode.MaxASCII {
-			return true
-		}
-	}
-	return false
-}
-
-func unitDeclaredNames(unit parsedUnit) []string {
-	names := make([]string, 0, len(unit.file.Schema.Tables)+len(unit.file.Schema.Enums))
-	for _, table := range unit.file.Schema.Tables {
-		names = append(names, table.Name)
-	}
-	for _, enum := range unit.file.Schema.Enums {
-		names = append(names, enum.Name)
-	}
-	return names
 }
 
 func (r *schemaResolver) resolveFieldType(unit parsedUnit, rawType string) (declaredType, error) {
@@ -565,7 +393,7 @@ func (r *schemaResolver) selectUnique(matches []declaredType, originalRef string
 		if match.namespace != "" {
 			qualified = match.namespace + "." + match.name
 		}
-		candidates = append(candidates, fmt.Sprintf("%s (%s)", qualified, r.units[match.unitIndex].file.Path))
+		candidates = append(candidates, fmt.Sprintf("%s (%s)", qualified, r.units[match.unitIndex].path))
 	}
 	slices.Sort(candidates)
 	return declaredType{}, fmt.Errorf(

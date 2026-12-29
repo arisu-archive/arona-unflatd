@@ -2,69 +2,258 @@ name: Tests
 
 on:
   push:
-    branches: [ "master", "develop" ]
+    branches: [master, develop]
   pull_request:
-    branches: [ "master", "develop" ]
+    branches: [master, develop]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TASK_VERSION: v3.55.0
+
+# Tool versions (golangci-lint, lefthook, govulncheck, actionlint, gitleaks,
+# editorconfig-checker, pinact) are pinned once in Taskfile.yml and invoked via
+# `go run ...@version` with the toolchain from go.mod so CI and local runs stay
+# aligned.
 jobs:
+  checks:
+    name: Code Quality (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify Go and C toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_toolchain="$(awk '$1 == "toolchain" { gsub(/\r/, "", $2); print $2; exit }' go.mod)"
+          got_version="$(go version)"
+          echo "${got_version}"
+          if [[ -n "${expected_toolchain}" ]]; then
+            case "${got_version}" in
+              "go version ${expected_toolchain} "*) ;;
+              *)
+                echo "ERROR: expected ${expected_toolchain} from go.mod, got: ${got_version}" >&2
+                exit 1
+                ;;
+            esac
+          fi
+          CGO_ENABLED=1 go env CGO_ENABLED CC GOOS GOARCH GOTOOLCHAIN
+          test "$(CGO_ENABLED=1 go env CGO_ENABLED)" = "1"
+          cc_bin="$(CGO_ENABLED=1 go env CC)"
+          test -n "${cc_bin}"
+          command -v "${cc_bin}"
+          "${cc_bin}" --version
+
+      - name: Install Task
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
+
+      - name: Run checks
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          task --version
+          task ci
+
   test:
     name: Run Tests
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        go: ['1.26.x']
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v6
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-    - name: Set up Go
-      uses: actions/setup-go@v6
-      with:
-        go-version: ${{ matrix.go }}
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
 
-    - name: Cache Go modules
-      uses: actions/cache@v5
-      with:
-        path: |
-          ~/go/pkg/mod
-          $(go env GOMODCACHE)
-        key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-        restore-keys: |
-          ${{ runner.os }}-go-
+      - name: Verify Go and C toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_toolchain="$(awk '$1 == "toolchain" { gsub(/\r/, "", $2); print $2; exit }' go.mod)"
+          got_version="$(go version)"
+          echo "${got_version}"
+          if [[ -n "${expected_toolchain}" ]]; then
+            case "${got_version}" in
+              "go version ${expected_toolchain} "*) ;;
+              *)
+                echo "ERROR: expected ${expected_toolchain} from go.mod, got: ${got_version}" >&2
+                exit 1
+                ;;
+            esac
+          fi
+          CGO_ENABLED=1 go env CGO_ENABLED CC GOOS GOARCH GOTOOLCHAIN
+          test "$(CGO_ENABLED=1 go env CGO_ENABLED)" = "1"
+          cc_bin="$(CGO_ENABLED=1 go env CC)"
+          test -n "${cc_bin}"
+          command -v "${cc_bin}"
+          "${cc_bin}" --version
 
-    - name: Setup environment
-      run: |
-        make prepare
+      - name: Install Task
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
 
-    - name: Run tests
-      run: |
-        make test
-        go test -v -race -coverprofile=coverage.out ./...
+      - name: Run tests with coverage
+        run: |
+          set -euo pipefail
+          task --version
+          task test:cover
+          test -s coverage.out
 
-    - name: Upload coverage
-      uses: codecov/codecov-action@v6
-      with:
-        file: coverage.out
-        flags: unittests
-        env_vars: OS,PYTHON
-        name: codecov-umbrella
-        fail_ci_if_error: true
-        token: ${{ secrets.CODECOV_TOKEN }}
+      - name: Install flatc
+        env:
+          FLATC_VERSION: '25.9.23'
+          FLATC_URL: 'https://github.com/google/flatbuffers/releases/download/v25.9.23/Linux.flatc.binary.clang%2B%2B-18.zip'
+          FLATC_SHA256: 'd66be9ad0ae21a6388683552191c84f6728b46436dd5a49dc693ef679987c2df'
+        run: |
+          set -euo pipefail
+          flatc_dir="${RUNNER_TEMP}/flatc-${FLATC_VERSION}"
+          flatc_zip="${flatc_dir}/flatc.zip"
+          mkdir -p "${flatc_dir}"
+          curl --fail --show-error --silent --location \
+            --retry 3 --retry-delay 2 --retry-all-errors \
+            --output "${flatc_zip}" "${FLATC_URL}"
+          echo "${FLATC_SHA256}  ${flatc_zip}" | sha256sum -c -
+          unzip -q -o "${flatc_zip}" -d "${flatc_dir}"
+          chmod +x "${flatc_dir}/flatc"
+          got_version="$("${flatc_dir}/flatc" --version)"
+          echo "${got_version}"
+          test "${got_version}" = "flatc version ${FLATC_VERSION}"
+          echo "FLATC_BIN=${flatc_dir}/flatc" >> "${GITHUB_ENV}"
 
-  quality:
-    name: Code Quality
+      - name: Run flatc integration tests
+        run: |
+          set -euo pipefail
+          task test:flatc FLATC="${FLATC_BIN}"
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v6.0.2
+        with:
+          files: coverage.out
+          disable_search: true
+          flags: unittests
+          name: codecov-umbrella
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  minimum-go:
+    name: Minimum Go (1.25.0)
     runs-on: ubuntu-latest
-    needs: test
     steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 0
-    - uses: actions/setup-go@v6
-      with:
-        go-version: '1.26.x'
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-    - name: Run quality checks
-      env:
-        LINT_BASE_REV: ${{ github.event.pull_request.base.sha || github.event.before }}
-      run: |
-        make audit GOLANGCI_LINT_FLAGS="--new-from-rev=${LINT_BASE_REV}"
+      - name: Set up Go 1.25.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.25.0'
+          cache: true
+
+      - name: Build and test with minimum Go
+        env:
+          CGO_ENABLED: '1'
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+        run: |
+          set -euo pipefail
+          got_version="$(go version)"
+          echo "${got_version}"
+          case "${got_version}" in
+            "go version go1.25.0 "*) ;;
+            *)
+              echo "ERROR: expected Go 1.25.0, got: ${got_version}" >&2
+              exit 1
+              ;;
+          esac
+          go env CGO_ENABLED CC GOOS GOARCH GOTOOLCHAIN
+          test "$(go env CGO_ENABLED)" = "1"
+          cc_bin="$(go env CC)"
+          test -n "${cc_bin}"
+          command -v "${cc_bin}"
+          "${cc_bin}" --version
+          go build ./...
+          go test -count=1 ./...
+
+  vulncheck:
+    name: Vulnerability Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify Go and C toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_toolchain="$(awk '$1 == "toolchain" { gsub(/\r/, "", $2); print $2; exit }' go.mod)"
+          got_version="$(go version)"
+          echo "${got_version}"
+          if [[ -n "${expected_toolchain}" ]]; then
+            case "${got_version}" in
+              "go version ${expected_toolchain} "*) ;;
+              *)
+                echo "ERROR: expected ${expected_toolchain} from go.mod, got: ${got_version}" >&2
+                exit 1
+                ;;
+            esac
+          fi
+          CGO_ENABLED=1 go env CGO_ENABLED CC GOOS GOARCH GOTOOLCHAIN
+          test "$(CGO_ENABLED=1 go env CGO_ENABLED)" = "1"
+          cc_bin="$(CGO_ENABLED=1 go env CC)"
+          test -n "${cc_bin}"
+          command -v "${cc_bin}"
+          "${cc_bin}" --version
+
+      - name: Install Task
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
+
+      - name: Run vulnerability scan
+        run: |
+          set -euo pipefail
+          task --version
+          task vulncheck

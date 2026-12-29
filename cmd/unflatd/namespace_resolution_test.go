@@ -1,15 +1,19 @@
 package unflatd_test
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/arisu-archive/arona-unflatd/cmd/unflatd"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
-	"github.com/arisu-archive/arona-unflatd/cmd/unflatd"
 )
 
 func writeSourceFiles(root string, files map[string]string) {
@@ -45,6 +49,24 @@ func readDirSchemas(outputDir string) map[string]string {
 		result[entry.Name()] = string(data)
 	}
 	return result
+}
+
+func stripDiagnosticPaths(msg, inputDir string, files map[string]string) string {
+	paths := make([]string, 0, len(files)+1)
+	for rel := range files {
+		paths = append(paths, filepath.Join(inputDir, filepath.FromSlash(rel)))
+	}
+	paths = append(paths, inputDir)
+	slices.SortFunc(paths, func(a, b string) int {
+		return cmp.Compare(len(b), len(a))
+	})
+
+	sanitized := msg
+	for _, p := range paths {
+		sanitized = strings.ReplaceAll(sanitized, strconv.Quote(p), `"<path>"`)
+		sanitized = strings.ReplaceAll(sanitized, p, "<path>")
+	}
+	return sanitized
 }
 
 const (
@@ -698,5 +720,153 @@ public struct Container : IFlatbufferObject {
 		fallbackSchemas := readDirSchemas(fallbackOut)
 		Expect(fallbackSchemas["Category.fbs"]).To(ContainSubstring("Primary = 7,"))
 		Expect(fallbackSchemas["SubCategory.fbs"]).To(ContainSubstring("OuterSub = 13,"))
+	})
+
+	It("fails before writing output when a reachable file declares two same-named enums", func() {
+		cases := []struct {
+			name         string
+			files        map[string]string
+			errContains  string
+			wantTypeDiag string
+		}{
+			{
+				name: "target-dup-nested-enums",
+				files: map[string]string{
+					"Valid.cs": `namespace Consumer;
+public enum ValidKind : int { Zero = 0, Ready = 1 }
+`,
+					"States.cs": `namespace Consumer;
+public class A {
+	public enum State : int { Alpha = 0, One = 1 }
+}
+public class B {
+	public enum State : int { Beta = 2, Two = 3 }
+}
+`,
+				},
+				errContains:  "collision",
+				wantTypeDiag: `collision for "State" in namespace "Consumer"`,
+			},
+			{
+				name: "foreign-ref-dup-nested-enums",
+				files: map[string]string{
+					"foreign/States.cs": `namespace Foreign;
+public class A {
+	public enum State : int { Alpha = 0 }
+}
+public class B {
+	public enum State : int { Beta = 1 }
+}
+`,
+					"Container.cs": `namespace Consumer;
+public struct Container : IFlatbufferObject {
+	public Foreign.State Current { get; }
+	public static void AddCurrent(FlatBufferBuilder builder, Foreign.State v) { }
+}
+`,
+				},
+				errContains: "ambiguous",
+				wantTypeDiag: `ambiguous type reference "Foreign.State" matches: ` +
+					`Foreign.State (<path>), Foreign.State (<path>)`,
+			},
+			{
+				name: "foreign-sibling-dup-nested-enums",
+				files: map[string]string{
+					"foreign/Bundle.cs": `namespace Foreign;
+public enum Helper : int { None = 0, Active = 1 }
+public class A {
+	public enum State : int { Alpha = 0 }
+}
+public class B {
+	public enum State : int { Beta = 1 }
+}
+`,
+					"Container.cs": `namespace Consumer;
+public struct Container : IFlatbufferObject {
+	public Foreign.Helper Kind { get; }
+	public static void AddKind(FlatBufferBuilder builder, Foreign.Helper v) { }
+}
+`,
+				},
+				errContains:  "collision",
+				wantTypeDiag: `collision for "State" in namespace "Consumer"`,
+			},
+		}
+
+		for _, tc := range cases {
+			caseIn := filepath.Join(tmpDir, tc.name+"-in")
+			caseOut := filepath.Join(tmpDir, tc.name+"-out")
+			writeSourceFiles(caseIn, tc.files)
+
+			err := runDecompile(caseIn, caseOut, "Consumer")
+			Expect(err).To(HaveOccurred(), tc.name)
+			sanitized := stripDiagnosticPaths(err.Error(), caseIn, tc.files)
+			Expect(sanitized).To(ContainSubstring(tc.errContains), tc.name)
+			Expect(sanitized).To(ContainSubstring(tc.wantTypeDiag), tc.name)
+			Expect(sanitized).NotTo(ContainSubstring("enum:"), tc.name)
+			Expect(sanitized).NotTo(ContainSubstring("#"), tc.name)
+			Expect(readDirSchemas(caseOut)).To(BeEmpty(), tc.name)
+		}
+	})
+
+	It("preserves verbatim enum spellings across qualified and nullable CLI resolution", func() {
+		writeSourceFiles(inputDir, map[string]string{
+			"Choice.cs": `namespace Kinds;
+public enum @State { None = 0, Ready = 2 }
+`,
+			"Other.cs": `namespace Domain;
+public enum @Kind : int { Zero = 0, Special = 5 }
+`,
+			"Plain.cs": `namespace Domain;
+public enum Kind : int { Zero = 0, Plain = 1 }
+`,
+			"Use.cs": `namespace Consumer;
+public struct Use : IFlatbufferObject {
+	public Kinds.@State Current { get; }
+	public Domain.@Kind? Optional { get; }
+	public Domain.Kind Plain { get; }
+	public static void AddCurrent(FlatBufferBuilder builder, Kinds.@State value) { }
+	public static void AddOptional(FlatBufferBuilder builder, Domain.@Kind? value) { }
+	public static void AddPlain(FlatBufferBuilder builder, Domain.Kind value) { }
+}
+`,
+		})
+
+		Expect(runDecompile(inputDir, outputDir, "Consumer")).To(Succeed())
+
+		schemas := readDirSchemas(outputDir)
+		Expect(schemas).To(HaveLen(4))
+		Expect(schemas["Choice.fbs"]).To(ContainSubstring("Ready = 2,"))
+		Expect(schemas["Other.fbs"]).To(ContainSubstring("Special = 5,"))
+		Expect(schemas["Plain.fbs"]).To(ContainSubstring("Plain = 1,"))
+		Expect(schemas["Use.fbs"]).To(ContainSubstring(`include "Choice.fbs";`))
+		Expect(schemas["Use.fbs"]).To(ContainSubstring(`include "Other.fbs";`))
+		Expect(schemas["Use.fbs"]).To(ContainSubstring(`include "Plain.fbs";`))
+	})
+
+	It("ignores unreferenced foreign files containing same-named enum declarations", func() {
+		writeSourceFiles(inputDir, map[string]string{
+			"Container.cs": `namespace Consumer;
+public struct Container : IFlatbufferObject {
+	public int Id { get; }
+	public static void AddId(FlatBufferBuilder builder, int id) { }
+}
+`,
+			"unrelated/DuplicateStates.cs": `namespace Unrelated;
+public class A {
+	public enum State : int { Alpha = 0 }
+}
+public class B {
+	public enum State : int { Beta = 1 }
+}
+`,
+		})
+
+		Expect(runDecompile(inputDir, outputDir, "Consumer")).To(Succeed())
+
+		schemas := readDirSchemas(outputDir)
+		Expect(schemas).To(HaveLen(1))
+		Expect(schemas).To(HaveKey("Container.fbs"))
+		Expect(schemas).NotTo(HaveKey("DuplicateStates.fbs"))
 	})
 })

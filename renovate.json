@@ -1,6 +1,22 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "github>arisu-archive/renovate-config",
+    "github>arisu-archive/renovate-config:golang",
+    "github>arisu-archive/renovate-config:github-actions"
+  ],
+  "automerge": false,
+  "platformAutomerge": false,
+  "lockFileMaintenance": {
+    "automerge": false
+  },
+  "packageRules": [
+    {
+      "description": "Require manual merge for all updates across inherited preset rules",
+      "matchPackageNames": [
+        "*"
+      ],
+      "automerge": false
+    }
   ]
 }

@@ -1,10 +1,12 @@
 package fbs_test
 
 import (
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"reflect"
 
 	"github.com/arisu-archive/arona-unflatd/pkg/fbs"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("Schema", func() {
@@ -15,12 +17,50 @@ var _ = Describe("Schema", func() {
 				Expect(field.IsPrimitive()).To(Equal(expected))
 			},
 			Entry("bool is primitive", "bool", true),
+			Entry("byte is primitive", "byte", true),
+			Entry("ubyte is primitive", "ubyte", true),
 			Entry("int is primitive", "int", true),
 			Entry("string is primitive", "string", true),
 			Entry("float is primitive", "float", true),
 			Entry("custom type is not primitive", "CustomType", false),
 			Entry("empty type is not primitive", "", false),
 		)
+
+		It("should treat vector elements using primitive types as primitive", func() {
+			Expect(fbs.Field{Type: "ubyte", IsArray: true}.IsPrimitive()).To(BeTrue())
+			Expect(fbs.Field{Type: "byte", IsArray: true}.IsPrimitive()).To(BeTrue())
+			Expect(fbs.Field{Type: "CustomType", IsArray: true}.IsPrimitive()).To(BeFalse())
+		})
+
+		It("should limit the namespace scope check to ubyte and keep other primitives unchanged", func() {
+			Expect(fbs.Field{Type: "ubyte", Namespace: "FlatData"}.IsPrimitive()).To(BeFalse())
+			Expect(fbs.Field{Type: "ubyte", Namespace: "FlatData", IsArray: true}.IsPrimitive()).To(BeFalse())
+			Expect(fbs.Field{Type: "ubyte", Namespace: "global::"}.IsPrimitive()).To(BeFalse())
+			Expect(fbs.Field{Type: "ubyte", Namespace: "global::", IsArray: true}.IsPrimitive()).To(BeFalse())
+			Expect(fbs.Field{Type: "ubyte"}.IsPrimitive()).To(BeTrue())
+			Expect(fbs.Field{Type: "ubyte", IsArray: true}.IsPrimitive()).To(BeTrue())
+			Expect(fbs.Field{Type: "int", Namespace: "FlatData"}.IsPrimitive()).To(BeTrue())
+			Expect(fbs.Field{Type: "int", Namespace: "FlatData", IsArray: true}.IsPrimitive()).To(BeTrue())
+			Expect(fbs.Field{Type: "byte", Namespace: "FlatData"}.IsPrimitive()).To(BeTrue())
+			Expect(fbs.Field{Type: "byte", Namespace: "FlatData", IsArray: true}.IsPrimitive()).To(BeTrue())
+		})
+
+		It("should preserve the four-field public Field layout", func() {
+			fieldType := reflect.TypeFor[fbs.Field]()
+			Expect(fieldType.NumField()).To(Equal(4))
+
+			gotFields := make([]string, 0, fieldType.NumField())
+			for i := range fieldType.NumField() {
+				f := fieldType.Field(i)
+				gotFields = append(gotFields, f.Name+":"+f.Type.Kind().String())
+			}
+			Expect(gotFields).To(Equal([]string{
+				"Name:string",
+				"Namespace:string",
+				"Type:string",
+				"IsArray:bool",
+			}))
+		})
 	})
 
 	Context("Schema", func() {

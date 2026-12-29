@@ -23,13 +23,23 @@ AronaUnflatd is a specialized tool that reconstructs FlatBuffer schema files (.f
 
 ## Installation
 
+Building or installing with Go requires Go 1.25+ (`go 1.25.0` minimum, `toolchain go1.27.5` in `go.mod`) and a native C compiler (CGO is required for the Tree-sitter C# parser).
+
 ### From Source
 
 ```bash
 git clone https://github.com/arisu-archive/arona-unflatd
 cd arona-unflatd
-make build
+CGO_ENABLED=1 go build -o ./tmp/bin/arona-unflatd .
 ```
+
+If you have [Task](https://taskfile.dev/) installed (`v3.55.0`), you can also build with:
+
+```bash
+task build:bin
+```
+
+On Windows, `task build:bin` writes `./tmp/bin/arona-unflatd.exe`.
 
 ### Go Install
 
@@ -47,6 +57,8 @@ arona-unflatd decompile \
   -o ./schema_output
 ```
 
+The `--input` (`-i`) path must point to an existing, readable directory. If it is missing, not a directory, or scanning/reading the input tree fails (for example, an unreadable root directory or subdirectory), `decompile` exits with an error naming the failing path without creating `--output` (`-o`) or modifying existing output files. Readable empty input directories still succeed.
+
 ### Generated Schema Output
 
 Generated `.fbs` files keep their standalone contract unchanged: all reachable schemas are flattened into the target `--namespace` (default `FlatData`), preserving their existing `include` statements, type definitions, and output filenames so each output directory remains self-contained and directly compilable.
@@ -58,6 +70,11 @@ When a reachable schema comes from a named C# namespace different from the targe
 ```
 
 The remainder of the generated schema is byte-identical to the standalone output. Local declarations, tables, mixed-declaration files, and global-namespace declarations are emitted without this header comment.
+
+#### Enum Aliases and Byte Types
+
+- **Duplicate enum values**: Enum members are emitted in ascending numeric order. When multiple members in the same enum share a numeric value, only the first member in C# declaration order is written to the `.fbs` file, and a warning is logged for each omitted alias (naming the enum, value, kept member, omitted alias, and source file). No inline comments or sidecar files are added to the generated schema. Downstream generated Go and Python code exposes only the kept member name, so callers referencing an omitted alias must switch to the kept name.
+- **Byte and signed-byte mapping**: C# `byte` maps to FlatBuffers `ubyte` (`0`–`255`) and C# `sbyte` maps to FlatBuffers `byte` (`-128`–`127`) across scalar fields, vectors, nullable types (`T?` / `Nullable<T>`), and enum underlying types. In generated Go code, C# `byte` fields change from `int8` to `byte` (`uint8`) while keeping the same 1-byte wire width; if two table fields normalize to the same snake-case name, the type-derived disambiguation suffix can also change.
 
 ## Technical Overview
 
@@ -80,13 +97,26 @@ The remainder of the generated schema is byte-identical to the standalone output
 
 ## Development
 
-### Build System
+Install Go 1.25+ (with `toolchain go1.27.5` declared in `go.mod`), a C compiler (CGO enabled), and [Task](https://taskfile.dev/) (`v3.55.0`). All other Go development tools are pinned in `Taskfile.yml` and invoked via `go run ...@version`.
+
+### Task Commands
+
 ```bash
-make tidy    # Format code and clean deps
-make audit   # Run security checks (govulncheck)
-make test    # Run tests with coverage
-make build   # Build the CLI into ./tmp/bin
+task doctor         # Print active Go and pinned repository tool versions
+task build:bin      # Build the CLI into ./tmp/bin
+task test           # Run unit tests
+task test:cover     # Run race and shuffled tests with coverage.out and function summary
+task test:flatc     # Run flatc integration tests (override FLATC=/path/to/flatc)
+task fmt            # Format Go files (gci + gofumpt)
+task tidy           # Reconcile go.mod and go.sum
+task lint           # Verify .golangci.yml and lint default + flatc builds
+task vet            # Run go vet across default and flatc builds
+task ci             # Run the full local verification suite
+task vulncheck      # Run govulncheck against reachable packages
+task hooks:install  # Optionally install Lefthook Git hooks
 ```
+
+Run `task --list` to see all targets (including aliases `task check` for `task ci` and `task test:integration` for `task test:flatc`). Pre-installed tool binaries can override `go run`, for example `task lint GOLANGCI_LINT=golangci-lint`.
 
 ## Contributing
 

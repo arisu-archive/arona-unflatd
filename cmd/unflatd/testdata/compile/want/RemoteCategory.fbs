@@ -1,0 +1,7 @@
+// arona-unflatd: source-enum Foreign.Catalog.RemoteCategory
+namespace FlatData;
+
+enum RemoteCategory: int {
+    None = 0,
+    Wind = 3,
+}
