@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/arisu-archive/arona-unflatd/cmd/unflatd"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
-	"github.com/arisu-archive/arona-unflatd/cmd/unflatd"
 )
 
 func runDecompileCLI(args ...string) error {

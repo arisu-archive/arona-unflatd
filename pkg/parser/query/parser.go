@@ -10,10 +10,10 @@ import (
 
 	"github.com/smacker/go-tree-sitter/csharp"
 
-	sitter "github.com/smacker/go-tree-sitter"
-
 	"github.com/arisu-archive/arona-unflatd/pkg/parser/ast"
 	"github.com/arisu-archive/arona-unflatd/pkg/parser/builder"
+
+	sitter "github.com/smacker/go-tree-sitter"
 )
 
 type Parser struct {

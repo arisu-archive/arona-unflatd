@@ -37,8 +37,8 @@ func unwrapNullable(fieldType string) string {
 	if strings.HasPrefix(fieldType, "Nullable<") && strings.HasSuffix(fieldType, ">") {
 		return strings.TrimSuffix(strings.TrimPrefix(fieldType, "Nullable<"), ">")
 	}
-	if strings.HasSuffix(fieldType, "?") {
-		return strings.TrimSuffix(fieldType, "?")
+	if trimmed, ok := strings.CutSuffix(fieldType, "?"); ok {
+		return trimmed
 	}
 	return fieldType
 }

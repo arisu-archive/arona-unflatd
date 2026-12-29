@@ -3,10 +3,10 @@ package fbs_test
 import (
 	"reflect"
 
+	"github.com/arisu-archive/arona-unflatd/pkg/fbs"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
-	"github.com/arisu-archive/arona-unflatd/pkg/fbs"
 )
 
 var _ = Describe("Schema", func() {
@@ -46,7 +46,7 @@ var _ = Describe("Schema", func() {
 		})
 
 		It("should preserve the four-field public Field layout", func() {
-			fieldType := reflect.TypeOf(fbs.Field{})
+			fieldType := reflect.TypeFor[fbs.Field]()
 			Expect(fieldType.NumField()).To(Equal(4))
 
 			gotFields := make([]string, 0, fieldType.NumField())

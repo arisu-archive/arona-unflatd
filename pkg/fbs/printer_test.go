@@ -1,10 +1,10 @@
 package fbs_test
 
 import (
+	"github.com/arisu-archive/arona-unflatd/pkg/fbs"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
-	"github.com/arisu-archive/arona-unflatd/pkg/fbs"
 )
 
 var _ = Describe("Printer", func() {
@@ -41,12 +41,11 @@ var _ = Describe("Printer", func() {
 			p.Unindent()
 			p.Println("back to level 0")
 
-			expected := `level 0
-    level 1
-        level 2
-    back to level 1
-back to level 0
-`
+			expected := "level 0\n" +
+				"    level 1\n" +
+				"        level 2\n" +
+				"    back to level 1\n" +
+				"back to level 0\n"
 			Expect(p.Flush()).To(Equal(expected))
 		})
 	})
@@ -61,12 +60,11 @@ back to level 0
 			p.Unindent()
 			p.Println("}")
 
-			expected := `table Test {
-    id:int;
-    name:string;
-    items:[Item];
-}
-`
+			expected := "table Test {\n" +
+				"    id:int;\n" +
+				"    name:string;\n" +
+				"    items:[Item];\n" +
+				"}\n"
 			Expect(p.Flush()).To(Equal(expected))
 		})
 

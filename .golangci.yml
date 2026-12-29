@@ -16,6 +16,7 @@ linters:
     - errname
     - errorlint
     - exhaustive
+    - exptostd
     - fatcontext
     - forbidigo
     - funlen
@@ -33,6 +34,7 @@ linters:
     - goprintffuncname
     - gosec
     - govet
+    - iface
     - ineffassign
     - intrange
     - loggercheck
@@ -40,6 +42,7 @@ linters:
     - mirror
     - misspell
     - mnd
+    - modernize
     - musttag
     - nakedret
     - nestif
@@ -55,6 +58,7 @@ linters:
     - promlinter
     - protogetter
     - reassign
+    - recvcheck
     - revive
     - rowserrcheck
     - sloglint
@@ -70,6 +74,7 @@ linters:
     - unparam
     - unused
     - usestdlibvars
+    - usetesting
     - wastedassign
     - whitespace
     - wrapcheck
@@ -82,7 +87,7 @@ linters:
     exhaustive:
       check:
         - switch
-        - map
+        - mapliteral
       default-signifies-exhaustive: true
     exhaustruct:
       exclude:
@@ -259,10 +264,12 @@ formatters:
         - blank
         - dot
         - alias
-        - localmodule
+        - prefix(github.com/arisu-archive/arona-unflatd)
     gofumpt:
       module-path: github.com/arisu-archive/arona-unflatd
-      extra-rules: true
+      extra:
+        group-params: true
+        clothe-returns: true
     goimports:
       local-prefixes:
         - github.com/arisu-archive/arona-unflatd

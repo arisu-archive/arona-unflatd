@@ -1,10 +1,10 @@
 package fbs_test
 
 import (
+	"github.com/arisu-archive/arona-unflatd/pkg/fbs"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
-	"github.com/arisu-archive/arona-unflatd/pkg/fbs"
 )
 
 var _ = Describe("SchemaVisitor", func() {

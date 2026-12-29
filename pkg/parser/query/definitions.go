@@ -6,11 +6,12 @@ const StructParsingQuery = `
 
 ; Group1: Namespace
 [
-  (file_scoped_namespace_declaration
-    name: [(identifier) (qualified_name)] @namespace)
-  (namespace_declaration
-    name: [(identifier) (qualified_name)] @namespace)
-]
+` +
+	"  (file_scoped_namespace_declaration\n" +
+	"    name: [(identifier) (qualified_name)] @namespace)\n" +
+	"  (namespace_declaration\n" +
+	"    name: [(identifier) (qualified_name)] @namespace)\n" +
+	`]
 
 ; Group2: Enum
 (
@@ -35,10 +36,11 @@ const StructParsingQuery = `
 
 ; Group4: Struct fields
 (property_declaration
-  (modifier)* @field_modifier
-  type: (_) @field_type
-  name: (identifier) @field_name
-)
+` +
+	"  (modifier)* @field_modifier\n" +
+	"  type: (_) @field_type\n" +
+	"  name: (identifier) @field_name\n" +
+	`)
 
 ; Group5: Struct methods
 (method_declaration

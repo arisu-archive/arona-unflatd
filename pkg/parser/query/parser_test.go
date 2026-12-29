@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/arisu-archive/arona-unflatd/pkg/parser/ast"
@@ -861,10 +862,8 @@ func requireStructWithBase(t *testing.T, structs []*ast.StructInfo, base string)
 	t.Helper()
 
 	for _, s := range structs {
-		for _, b := range s.BaseList {
-			if b == base {
-				return s
-			}
+		if slices.Contains(s.BaseList, base) {
+			return s
 		}
 	}
 	t.Fatalf("no struct with base %q found", base)
@@ -1001,10 +1000,8 @@ func requireEnumWithKey(t *testing.T, enums []*ast.EnumInfo, key string) *ast.En
 	t.Helper()
 
 	for _, e := range enums {
-		for _, k := range e.Keys {
-			if k == key {
-				return e
-			}
+		if slices.Contains(e.Keys, key) {
+			return e
 		}
 	}
 	t.Fatalf("no enum with member %q found", key)

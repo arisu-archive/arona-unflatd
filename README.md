@@ -23,13 +23,23 @@ AronaUnflatd is a specialized tool that reconstructs FlatBuffer schema files (.f
 
 ## Installation
 
+Building or installing with Go requires Go 1.25+ (`go 1.25.0` minimum, `toolchain go1.27.5` in `go.mod`) and a native C compiler (CGO is required for the Tree-sitter C# parser).
+
 ### From Source
 
 ```bash
 git clone https://github.com/arisu-archive/arona-unflatd
 cd arona-unflatd
-make build
+CGO_ENABLED=1 go build -o ./tmp/bin/arona-unflatd .
 ```
+
+If you have [Task](https://taskfile.dev/) installed (`v3.55.0`), you can also build with:
+
+```bash
+task build:bin
+```
+
+On Windows, `task build:bin` writes `./tmp/bin/arona-unflatd.exe`.
 
 ### Go Install
 
@@ -87,14 +97,26 @@ The remainder of the generated schema is byte-identical to the standalone output
 
 ## Development
 
-### Build System
+Install Go 1.25+ (with `toolchain go1.27.5` declared in `go.mod`), a C compiler (CGO enabled), and [Task](https://taskfile.dev/) (`v3.55.0`). All other Go development tools are pinned in `Taskfile.yml` and invoked via `go run ...@version`.
+
+### Task Commands
+
 ```bash
-make tidy        # Format code and clean deps
-make audit       # Run quality and security checks
-make test        # Run unit tests with coverage
-make test/flatc  # Run flatc integration tests (override FLATC=/path/to/flatc)
-make build       # Build the CLI into ./tmp/bin
+task doctor         # Print active Go and pinned repository tool versions
+task build:bin      # Build the CLI into ./tmp/bin
+task test           # Run unit tests
+task test:cover     # Run race and shuffled tests with coverage.out and function summary
+task test:flatc     # Run flatc integration tests (override FLATC=/path/to/flatc)
+task fmt            # Format Go files (gci + gofumpt)
+task tidy           # Reconcile go.mod and go.sum
+task lint           # Verify .golangci.yml and lint default + flatc builds
+task vet            # Run go vet across default and flatc builds
+task ci             # Run the full local verification suite
+task vulncheck      # Run govulncheck against reachable packages
+task hooks:install  # Optionally install Lefthook Git hooks
 ```
+
+Run `task --list` to see all targets (including aliases `task check` for `task ci` and `task test:integration` for `task test:flatc`). Pre-installed tool binaries can override `go run`, for example `task lint GOLANGCI_LINT=golangci-lint`.
 
 ## Contributing
 

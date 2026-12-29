@@ -6,12 +6,12 @@ import (
 	"os"
 	"strconv"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-
 	"github.com/arisu-archive/arona-unflatd/cmd/unflatd/internal/conversion"
 	"github.com/arisu-archive/arona-unflatd/pkg/fbs"
 	"github.com/arisu-archive/arona-unflatd/pkg/parser/ast"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("SchemaConverter", func() {

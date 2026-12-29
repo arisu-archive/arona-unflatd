@@ -10,10 +10,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/arisu-archive/arona-unflatd/cmd/unflatd/internal/recovery"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
-	"github.com/arisu-archive/arona-unflatd/cmd/unflatd/internal/recovery"
 )
 
 type recordedWarning struct {

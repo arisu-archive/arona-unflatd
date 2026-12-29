@@ -1,0 +1,310 @@
+version: '3'
+
+# Tool versions are pinned here only; CI and hooks call these tasks so local
+# runs and CI stay aligned. Each tool runs via `go run ...@version` with the
+# Go toolchain declared in go.mod (override via `task <target> GOLANGCI_LINT=golangci-lint`).
+vars:
+  BINARY_NAME: arona-unflatd
+  TMP_DIR: ./tmp
+  MAIN_PACKAGE_PATH: .
+  BINARY_EXT: '{{if eq OS "windows"}}.exe{{end}}'
+  BINARY_PATH: '{{.TMP_DIR}}/bin/{{.BINARY_NAME}}{{.BINARY_EXT}}'
+
+  GOLANGCI_LINT_VERSION: v2.16.0
+  LEFTHOOK_VERSION: v2.3.3
+  GOVULNCHECK_VERSION: v1.11.0
+  ACTIONLINT_VERSION: v1.7.12
+  GITLEAKS_VERSION: v8.30.1
+  EDITORCONFIG_CHECKER_VERSION: v3.11.3
+  PINACT_VERSION: v3.10.1
+  MAX_STAGED_FILE_BYTES: '1048576'
+
+  GOMODCACHE:
+    sh: go env GOMODCACHE
+  # `go run tool@version` asks the module proxy on every call. Looking in the
+  # module cache first lets installed tools run without network. Only for tools:
+  # `go get` and `go mod tidy` could miss new versions this way.
+  GO_RUN: 'GOPROXY="file://{{if eq OS "windows"}}/{{end}}{{toSlash .GOMODCACHE}}/cache/download,$(go env GOPROXY)" go run'
+  GOLANGCI_LINT: '{{.GO_RUN}} github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}}'
+  LEFTHOOK: '{{.GO_RUN}} github.com/evilmartians/lefthook/v2@{{.LEFTHOOK_VERSION}}'
+  GOVULNCHECK: '{{.GO_RUN}} golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}}'
+  ACTIONLINT: '{{.GO_RUN}} github.com/rhysd/actionlint/cmd/actionlint@{{.ACTIONLINT_VERSION}}'
+  GITLEAKS: '{{.GO_RUN}} github.com/zricethezav/gitleaks/v8@{{.GITLEAKS_VERSION}}'
+  EDITORCONFIG_CHECKER: '{{.GO_RUN}} github.com/editorconfig-checker/editorconfig-checker/v3/cmd/editorconfig-checker@{{.EDITORCONFIG_CHECKER_VERSION}}'
+  PINACT: '{{.GO_RUN}} github.com/suzuki-shunsuke/pinact/v3/cmd/pinact@{{.PINACT_VERSION}}'
+
+env:
+  # Respect go.mod's toolchain directive so tools and module builds never drift.
+  # Commands that compile or analyze this CGO-dependent module set CGO_ENABLED=1
+  # inline so an inherited CGO_ENABLED=0 cannot disable CGO.
+  GOTOOLCHAIN: auto
+  GOFLAGS: -mod=readonly
+
+tasks:
+  doctor:
+    desc: Print active Go and pinned repository tool versions
+    cmds:
+      - go version
+      - task --version
+      - '{{.GOLANGCI_LINT}} --version'
+      - '{{.LEFTHOOK}} version'
+      - '{{.ACTIONLINT}} -version'
+      - '{{.EDITORCONFIG_CHECKER}} -version'
+      - '{{.PINACT}} version'
+
+  build:
+    desc: Compile every package
+    cmds:
+      - CGO_ENABLED=1 go build ./...
+
+  build:bin:
+    desc: Build the CLI binary into tmp/bin
+    cmds:
+      - CGO_ENABLED=1 go build -o '{{.BINARY_PATH}}' {{.MAIN_PACKAGE_PATH}}
+
+  build:linux:
+    desc: Build the Linux amd64 binary with stripped symbols (native linux/amd64 CGO build)
+    cmds:
+      - |
+        if [ "{{OS}}" != "linux" ] || [ "{{ARCH}}" != "amd64" ]; then
+          echo "ERROR: task build:linux requires a native linux/amd64 host because CGO is enabled (got {{OS}}/{{ARCH}})" >&2
+          exit 1
+        fi
+        CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o '{{.TMP_DIR}}/bin/linux_amd64/{{.BINARY_NAME}}' {{.MAIN_PACKAGE_PATH}}
+
+  run:
+    desc: Build and run the CLI binary (pass flags after --)
+    cmds:
+      - task: build:bin
+      - "'{{.BINARY_PATH}}' {{.CLI_ARGS}}"
+
+  tidy:
+    desc: Reconcile go.mod and go.sum with the imports in the tree
+    env:
+      GOFLAGS: ''
+    cmds:
+      - go mod tidy
+
+  fmt:
+    desc: Apply the repository formatting rules (gci + gofumpt)
+    cmds:
+      - '{{.GOLANGCI_LINT}} fmt'
+
+  fmt:check:
+    desc: Fail if any Go source file is not formatted
+    cmds:
+      - '{{.GOLANGCI_LINT}} fmt --diff {{.CLI_ARGS}}'
+
+  lint:config:
+    desc: Verify the golangci-lint configuration
+    cmds:
+      - '{{.GOLANGCI_LINT}} config verify'
+
+  lint:
+    desc: Verify linter configuration and run linters for default and flatc builds
+    cmds:
+      - task: lint:config
+      # Another run (worktree, hook) holds a lock for the whole machine: wait for it.
+      - CGO_ENABLED=1 {{.GOLANGCI_LINT}} run --allow-serial-runners ./...
+      - CGO_ENABLED=1 {{.GOLANGCI_LINT}} run --allow-serial-runners --build-tags=flatc ./...
+
+  vet:
+    desc: Run go vet across default and flatc builds
+    cmds:
+      - CGO_ENABLED=1 go vet ./...
+      - CGO_ENABLED=1 go vet -tags=flatc ./...
+
+  test:
+    desc: Run unit tests
+    cmds:
+      - CGO_ENABLED=1 go test -count=1 ./...
+
+  test:race:
+    desc: Run unit tests with the Go race detector and shuffled test order
+    cmds:
+      - CGO_ENABLED=1 go test -race -shuffle=on -count=1 ./...
+
+  test:cover:
+    desc: Run tests with a coverage profile and function summary
+    cmds:
+      - CGO_ENABLED=1 go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+      - go tool cover -func=coverage.out
+
+  test:flatc:
+    desc: Run flatc integration tests (override via FLATC=/path/to/flatc)
+    cmds:
+      - cmd: |
+          flatc_bin={{.FLATC | default "" | trim | shellQuote}}
+          case "$flatc_bin" in
+            '' | /*)
+              ;;
+            */*)
+              flatc_bin={{.USER_WORKING_DIR | shellQuote}}"/${flatc_bin}"
+              ;;
+          esac
+          CGO_ENABLED=1 FLATC="$flatc_bin" go test -race -shuffle=on -count=1 -timeout=15m -v -tags=flatc ./cmd/unflatd -ginkgo.label-filter=flatc -ginkgo.fail-on-empty
+        platforms: [linux, darwin]
+      - cmd: |
+          flatc_bin={{.FLATC | default "" | trim | shellQuote}}
+          case "$flatc_bin" in
+            '' | /* | \\* | [A-Za-z]:/* | [A-Za-z]:\\*)
+              ;;
+            [A-Za-z]:*)
+              flatc_bin="$(cd {{.USER_WORKING_DIR | shellQuote}} && FLATC_RAW="$flatc_bin" powershell -NoProfile -NonInteractive -Command '[System.IO.Path]::GetFullPath($env:FLATC_RAW)')"
+              ;;
+            */* | *\\*)
+              flatc_bin={{.USER_WORKING_DIR | fromSlash | shellQuote}}"\\${flatc_bin}"
+              ;;
+          esac
+          CGO_ENABLED=1 FLATC="$flatc_bin" go test -race -shuffle=on -count=1 -timeout=15m -v -tags=flatc ./cmd/unflatd -ginkgo.label-filter=flatc -ginkgo.fail-on-empty
+        platforms: [windows]
+
+  test:integration:
+    desc: Run flatc integration tests (alias for test:flatc)
+    cmds:
+      - task: test:flatc
+        vars:
+          FLATC: '{{.FLATC}}'
+
+  mod:check:
+    desc: Verify module metadata without changing it
+    cmds:
+      - go mod verify
+      - go mod tidy -diff
+
+  hooks:run:
+    desc: Run Lefthook with the pinned repository version
+    silent: true
+    cmds:
+      - '{{.LEFTHOOK}} {{.CLI_ARGS}}'
+
+  hooks:install:
+    desc: Install Git hooks managed by Lefthook
+    cmds:
+      - '{{.LEFTHOOK}} install'
+
+  hooks:check:
+    desc: Validate the Lefthook configuration
+    cmds:
+      - '{{.LEFTHOOK}} validate'
+
+  editorconfig:check:
+    desc: Verify repository files match .editorconfig rules
+    cmds:
+      - '{{.EDITORCONFIG_CHECKER}} {{.CLI_ARGS}}'
+
+  actions:lint:
+    desc: Lint GitHub Actions workflow files with actionlint
+    cmds:
+      - '{{.ACTIONLINT}} {{.CLI_ARGS}}'
+
+  actions:pin:
+    desc: Pin GitHub Actions workflow references to full commit SHAs
+    cmds:
+      - '{{.PINACT}} run {{.CLI_ARGS}}'
+
+  actions:pin:check:
+    desc: Verify all GitHub Actions workflow references are pinned to matching commit SHAs
+    cmds:
+      - '{{.PINACT}} run --check --verify {{.CLI_ARGS}}'
+
+  secrets:check:
+    desc: Scan repository files for leaked secrets with gitleaks
+    cmds:
+      - '{{.GITLEAKS}} dir --no-banner .'
+
+  secrets:staged:
+    desc: Scan staged Git changes for leaked secrets with gitleaks
+    cmds:
+      - '{{.GITLEAKS}} git --staged --no-banner .'
+
+  files:size:check:
+    desc: Reject staged files larger than MAX_STAGED_FILE_BYTES (default 1 MiB)
+    cmds:
+      - |
+        set -o pipefail
+        cr="$(printf '\r')"
+        max_bytes='{{.MAX_STAGED_FILE_BYTES}}'
+        git diff --cached --no-ext-diff --no-color --no-renames --raw --no-abbrev --diff-filter=ACMT -z | {
+          failed=0
+          while IFS= read -r -d '' meta; do
+            if ! IFS= read -r -d '' file; then
+              echo "ERROR: Unexpected truncated git diff output." >&2
+              exit 1
+            fi
+            meta="${meta%$cr}"
+            IFS=' ' read -r _ new_mode _ new_oid _ <<< "$meta"
+            [ "$new_mode" = "160000" ] && continue
+            if [ -z "$new_oid" ] || ! size="$(git cat-file -s "$new_oid")"; then
+              echo "ERROR: Failed to read staged blob size for: $file" >&2
+              failed=1
+              continue
+            fi
+            size="${size%$cr}"
+            case "$size" in
+              ''|*[!0-9]*)
+                echo "ERROR: Invalid staged blob size for: $file (${size})" >&2
+                failed=1
+                continue
+                ;;
+            esac
+            if [ "$size" -gt "$max_bytes" ]; then
+              echo "ERROR: Staged file exceeds ${max_bytes} bytes: $file (${size} bytes)" >&2
+              failed=1
+            fi
+          done
+          exit "$failed"
+        }
+
+  commit-msg:
+    desc: Validate one Conventional Commits message file
+    cmds:
+      - cmd: |
+          set -- {{.CLI_ARGS}}
+          if [ "$#" -lt 1 ] || [ -z "$1" ]; then
+            echo "ERROR: Commit message file path is required." >&2
+            exit 1
+          fi
+          first_line="$(head -n 1 "$1")"
+          if printf '%s\n' "$first_line" | grep -Eq '^(Merge |Revert ")'; then
+            exit 0
+          fi
+          if ! printf '%s\n' "$first_line" | grep -Eq '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9._/-]+\))?(!)?: .+'; then
+            echo "ERROR: Commit message must follow Conventional Commits (for example, 'feat: add package')." >&2
+            echo "Got: $first_line" >&2
+            exit 1
+          fi
+        platforms: [linux, darwin]
+      - cmd: |
+          set -- {{.CLI_ARGS}}
+          if [ "$#" -lt 1 ] || [ -z "$1" ]; then
+            echo "ERROR: Commit message file path is required." >&2
+            exit 1
+          fi
+          COMMIT_MSG_FILE="$1" powershell -NoProfile -NonInteractive -Command '$first = [string](Get-Content -LiteralPath $env:COMMIT_MSG_FILE -TotalCount 1); if ($first.StartsWith("Merge ") -or $first.StartsWith("Revert ")) { exit 0 }; if ($first -notmatch "^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9._/-]+\))?(!)?: .+") { Write-Error ("Commit message must follow Conventional Commits. Got: " + $first); exit 1 }'
+        platforms: [windows]
+
+  vulncheck:
+    desc: Run govulncheck against reachable packages
+    cmds:
+      - CGO_ENABLED=1 {{.GOVULNCHECK}} -test ./...
+
+  ci:
+    desc: Run the foundation verification suite
+    cmds:
+      - task: build
+      - task: vet
+      - task: fmt:check
+      - task: lint
+      - task: mod:check
+      - task: hooks:check
+      - task: editorconfig:check
+      - task: actions:lint
+      - task: actions:pin:check
+      - task: secrets:check
+      - task: test:race
+
+  check:
+    desc: Alias for the foundation verification suite
+    cmds:
+      - task: ci

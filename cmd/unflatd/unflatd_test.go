@@ -10,13 +10,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/arisu-archive/arona-unflatd/cmd/unflatd"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
-	"github.com/arisu-archive/arona-unflatd/cmd/unflatd"
 )
 
 type aliasWarning struct {
@@ -125,8 +126,8 @@ var _ = Describe("Unflatd", func() {
 	})
 
 	AfterEach(func() {
-		for i := len(restoreDirs) - 1; i >= 0; i-- {
-			_ = os.Chmod(restoreDirs[i], 0o755)
+		for _, dir := range slices.Backward(restoreDirs) {
+			_ = os.Chmod(dir, 0o755)
 		}
 		Expect(os.RemoveAll(tmpDir)).To(Succeed())
 	})
