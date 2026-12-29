@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.1](https://github.com/arisu-archive/arona-unflatd/compare/v0.1.0...v0.1.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **parser:** bind C# members to their declaring types ([ff19f07](https://github.com/arisu-archive/arona-unflatd/commit/ff19f0797b13fbcd5578869899a1980e078fb1a9))
+* **unflatd:** guard schema writes and report omitted enum aliases ([c1f7bbc](https://github.com/arisu-archive/arona-unflatd/commit/c1f7bbc74d30e1d44f7d34a36a2c19d4bf88134d))
+* **unflatd:** preserve byte signedness and enum declaration order ([5edeaa9](https://github.com/arisu-archive/arona-unflatd/commit/5edeaa9f5c89415150e75d2df58de664bf6c95e8))
+* **unflatd:** protect schema output and preserve C# enum values ([e15db33](https://github.com/arisu-archive/arona-unflatd/commit/e15db332ddbb0c998c025978c6f19e036b4abb46))
+
 ## [0.1.0](https://github.com/arisu-archive/arona-unflatd/compare/v0.0.3...v0.1.0) (2026-12-16)
 
 
