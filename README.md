@@ -47,6 +47,8 @@ arona-unflatd decompile \
   -o ./schema_output
 ```
 
+The `--input` (`-i`) path must point to an existing, readable directory. If it is missing, not a directory, or scanning/reading the input tree fails (for example, an unreadable root directory or subdirectory), `decompile` exits with an error naming the failing path without creating `--output` (`-o`) or modifying existing output files. Readable empty input directories still succeed.
+
 ### Generated Schema Output
 
 Generated `.fbs` files keep their standalone contract unchanged: all reachable schemas are flattened into the target `--namespace` (default `FlatData`), preserving their existing `include` statements, type definitions, and output filenames so each output directory remains self-contained and directly compilable.
@@ -58,6 +60,11 @@ When a reachable schema comes from a named C# namespace different from the targe
 ```
 
 The remainder of the generated schema is byte-identical to the standalone output. Local declarations, tables, mixed-declaration files, and global-namespace declarations are emitted without this header comment.
+
+#### Enum Aliases and Byte Types
+
+- **Duplicate enum values**: Enum members are emitted in ascending numeric order. When multiple members in the same enum share a numeric value, only the first member in C# declaration order is written to the `.fbs` file, and a warning is logged for each omitted alias (naming the enum, value, kept member, omitted alias, and source file). No inline comments or sidecar files are added to the generated schema. Downstream generated Go and Python code exposes only the kept member name, so callers referencing an omitted alias must switch to the kept name.
+- **Byte and signed-byte mapping**: C# `byte` maps to FlatBuffers `ubyte` (`0`–`255`) and C# `sbyte` maps to FlatBuffers `byte` (`-128`–`127`) across scalar fields, vectors, nullable types (`T?` / `Nullable<T>`), and enum underlying types. In generated Go code, C# `byte` fields change from `int8` to `byte` (`uint8`) while keeping the same 1-byte wire width; if two table fields normalize to the same snake-case name, the type-derived disambiguation suffix can also change.
 
 ## Technical Overview
 
@@ -82,10 +89,11 @@ The remainder of the generated schema is byte-identical to the standalone output
 
 ### Build System
 ```bash
-make tidy    # Format code and clean deps
-make audit   # Run security checks (govulncheck)
-make test    # Run tests with coverage
-make build   # Build the CLI into ./tmp/bin
+make tidy        # Format code and clean deps
+make audit       # Run quality and security checks
+make test        # Run unit tests with coverage
+make test/flatc  # Run flatc integration tests (override FLATC=/path/to/flatc)
+make build       # Build the CLI into ./tmp/bin
 ```
 
 ## Contributing

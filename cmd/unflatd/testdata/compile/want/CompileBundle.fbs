@@ -1,0 +1,24 @@
+include "RemoteCategory.fbs";
+include "SignedFlag.fbs";
+include "UnsignedMask.fbs";
+
+namespace FlatData;
+
+table CompileBundle {
+    id: int;
+    signed_scalar: byte;
+    unsigned_scalar: ubyte;
+    optional_signed: byte;
+    optional_unsigned: ubyte;
+    nullable_signed: byte;
+    nullable_unsigned: ubyte;
+    flag: SignedFlag;
+    mask: UnsignedMask;
+    category: RemoteCategory;
+    optional_category: RemoteCategory;
+    signed_steps: [byte];
+    unsigned_bytes: [ubyte];
+    categories: [RemoteCategory];
+}
+
+root_type CompileBundle;

@@ -41,6 +41,31 @@ jobs:
         make test
         go test -v -race -coverprofile=coverage.out ./...
 
+    - name: Install flatc
+      env:
+        FLATC_VERSION: '25.9.23'
+        FLATC_URL: 'https://github.com/google/flatbuffers/releases/download/v25.9.23/Linux.flatc.binary.clang%2B%2B-18.zip'
+        FLATC_SHA256: 'd66be9ad0ae21a6388683552191c84f6728b46436dd5a49dc693ef679987c2df'
+      run: |
+        set -euo pipefail
+        flatc_dir="${RUNNER_TEMP}/flatc-${FLATC_VERSION}"
+        flatc_zip="${flatc_dir}/flatc.zip"
+        mkdir -p "${flatc_dir}"
+        curl --fail --show-error --silent --location \
+          --retry 3 --retry-delay 2 --retry-all-errors \
+          --output "${flatc_zip}" "${FLATC_URL}"
+        echo "${FLATC_SHA256}  ${flatc_zip}" | sha256sum -c -
+        unzip -q -o "${flatc_zip}" -d "${flatc_dir}"
+        chmod +x "${flatc_dir}/flatc"
+        got_version="$("${flatc_dir}/flatc" --version)"
+        echo "${got_version}"
+        test "${got_version}" = "flatc version ${FLATC_VERSION}"
+        echo "FLATC_BIN=${flatc_dir}/flatc" >> "${GITHUB_ENV}"
+
+    - name: Run flatc integration tests
+      run: |
+        make test/flatc FLATC="${FLATC_BIN}"
+
     - name: Upload coverage
       uses: codecov/codecov-action@v6
       with:

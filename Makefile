@@ -6,6 +6,7 @@ GOLANGCI_LINT_VERSION := v2.12.2
 GINKGO_VERSION := v2.28.3
 GOVULNCHECK_VERSION := v1.7.0
 GOLANGCI_LINT_FLAGS ?=
+FLATC ?= flatc
 
 # ==================================================================================== #
 # HELPERS
@@ -61,6 +62,18 @@ audit:
 test: export CGO_ENABLED = 1
 test:
 	ginkgo -r -cover -coverprofile=coverage.out
+
+## test/flatc: run flatc integration tests (override FLATC=/path/to/flatc)
+.PHONY: test/flatc
+test/flatc: export CGO_ENABLED = 1
+test/flatc: export FLATC_INPUT = $(FLATC)
+test/flatc:
+	@flatc_bin="$$FLATC_INPUT"; \
+	case "$$flatc_bin" in \
+		/*) ;; \
+		*/*) flatc_bin="$$PWD/$$flatc_bin" ;; \
+	esac; \
+	FLATC="$$flatc_bin" go test -count=1 -v -tags flatc ./cmd/unflatd -ginkgo.label-filter=flatc -ginkgo.fail-on-empty
 
 ## build: build the application
 .PHONY: build

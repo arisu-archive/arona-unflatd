@@ -1,0 +1,8 @@
+namespace FlatData;
+
+enum UnsignedMask: ubyte {
+    Zero = 0,
+    HighBit = 128,
+    ZebraMid = 200,
+    MaxByte = 255,
+}
